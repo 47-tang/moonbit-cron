@@ -1,0 +1,119 @@
+///|
+test "parse basic fields" {
+  let cron = parse("*/15 9-17 * * MON-FRI").unwrap()
+  assert_eq(cron.minutes, [0, 15, 30, 45])
+  assert_eq(cron.hours, [9, 10, 11, 12, 13, 14, 15, 16, 17])
+  assert_eq(cron.days_of_week, [1, 2, 3, 4, 5])
+}
+
+///|
+test "parse lists ranges steps and names" {
+  let cron = parse("0,30 8 1,15 JAN,MAR *").unwrap()
+  assert_eq(cron.minutes, [0, 30])
+  assert_eq(cron.days_of_month, [1, 15])
+  assert_eq(cron.months, [1, 3])
+  let stepped = parse("2/20 * * * *").unwrap()
+  assert_eq(stepped.minutes, [2, 22, 42])
+}
+
+///|
+test "aliases and sunday as 7" {
+  assert_eq(parse("@daily").unwrap().hours, [0])
+  assert_eq(parse("@hourly").unwrap().minutes, [0])
+  assert_eq(parse("0 0 * * 7").unwrap().days_of_week, [0])
+  assert_eq(parse("0 0 * * SUN").unwrap().days_of_week, [0])
+}
+
+///|
+test "invalid expressions are rejected" {
+  assert_true(parse("* * * *") is Err(_))
+  assert_true(parse("60 * * * *") is Err(_))
+  assert_true(parse("* 24 * * *") is Err(_))
+  assert_true(parse("*/0 * * * *") is Err(_))
+  assert_true(parse("5-1 * * * *") is Err(_))
+  assert_true(parse("x * * * *") is Err(_))
+  assert_true(parse("* * * FOO *") is Err(_))
+}
+
+///|
+test "weekday and leap years" {
+  // 2026-12-24 is a Thursday.
+  assert_eq(weekday(2026, 12, 24), 4)
+  assert_eq(weekday(1970, 1, 1), 4)
+  assert_true(is_leap_year(2028))
+  assert_false(is_leap_year(2026))
+  assert_false(is_leap_year(2100))
+  assert_true(is_leap_year(2000))
+  assert_eq(days_in_month(2028, 2), 29)
+}
+
+///|
+test "matches with dom/dow OR semantics" {
+  // Fires on the 1st of the month OR on Mondays (standard cron rule).
+  let cron = parse("0 9 1 * MON").unwrap()
+  // 2026-12-28 is a Monday, not the 1st.
+  assert_true(
+    cron.matches({ year: 2026, month: 12, day: 28, hour: 9, minute: 0, }),
+  )
+  // 2027-01-01 is a Friday, but it is the 1st.
+  assert_true(
+    cron.matches({ year: 2027, month: 1, day: 1, hour: 9, minute: 0, }),
+  )
+  // 2026-12-29 is a Tuesday and not the 1st.
+  assert_false(
+    cron.matches({ year: 2026, month: 12, day: 29, hour: 9, minute: 0, }),
+  )
+}
+
+///|
+test "next_after same day and next day" {
+  let cron = parse("30 9 * * *").unwrap()
+  let a = cron
+    .next_after({ year: 2026, month: 12, day: 24, hour: 9, minute: 0, })
+    .unwrap()
+  assert_eq(a.to_string(), "2026-12-24 09:30")
+  // Strictly after: exactly at fire time rolls to tomorrow.
+  let b = cron.next_after(a).unwrap()
+  assert_eq(b.to_string(), "2026-12-25 09:30")
+}
+
+///|
+test "next_after weekdays only" {
+  let cron = parse("0 9 * * MON-FRI").unwrap()
+  // Friday 2026-12-25 10:00 -> Monday 2026-12-28 09:00.
+  let next = cron
+    .next_after({ year: 2026, month: 12, day: 25, hour: 10, minute: 0, })
+    .unwrap()
+  assert_eq(next.to_string(), "2026-12-28 09:00")
+}
+
+///|
+test "next_after month and year boundaries, leap day" {
+  let monthly = parse("0 0 1 * *").unwrap()
+  let next = monthly
+    .next_after({ year: 2026, month: 12, day: 24, hour: 12, minute: 0, })
+    .unwrap()
+  assert_eq(next.to_string(), "2027-01-01 00:00")
+  let leap = parse("0 12 29 2 *").unwrap()
+  let leap_next = leap
+    .next_after({ year: 2026, month: 3, day: 1, hour: 0, minute: 0, })
+    .unwrap()
+  assert_eq(leap_next.to_string(), "2028-02-29 12:00")
+}
+
+///|
+test "impossible schedule returns None and next_n works" {
+  let impossible = parse("0 0 30 2 *").unwrap()
+  assert_true(
+    impossible.next_after({ year: 2026, month: 1, day: 1, hour: 0, minute: 0, })
+    is None,
+  )
+  let hourly = parse("@hourly").unwrap()
+  let runs = hourly.next_n(
+    { year: 2026, month: 12, day: 24, hour: 23, minute: 30, },
+    3,
+  )
+  assert_eq(runs.length(), 3)
+  assert_eq(runs[0].to_string(), "2026-12-25 00:00")
+  assert_eq(runs[2].to_string(), "2026-12-25 02:00")
+}
