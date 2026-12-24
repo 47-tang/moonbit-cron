@@ -1,0 +1,454 @@
+///|
+/// A minute-resolution date/time. `month` is 1-12, `day` is 1-31,
+/// `hour` is 0-23 and `minute` is 0-59.
+#derive(Eq, Debug)
+pub(all) struct DateTime {
+  year : Int32
+  month : Int32
+  day : Int32
+  hour : Int32
+  minute : Int32
+}
+
+///|
+/// A parsed 5-field cron expression:
+/// `minute hour day-of-month month day-of-week`.
+#derive(Debug)
+pub(all) struct Cron {
+  minutes : Array[Int32]
+  hours : Array[Int32]
+  days_of_month : Array[Int32]
+  months : Array[Int32]
+  days_of_week : Array[Int32]
+  dom_restricted : Bool
+  dow_restricted : Bool
+  source : String
+}
+
+///|
+pub fn is_leap_year(year : Int32) -> Bool {
+  year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+///|
+pub fn days_in_month(year : Int32, month : Int32) -> Int32 {
+  match month {
+    1 | 3 | 5 | 7 | 8 | 10 | 12 => 31
+    4 | 6 | 9 | 11 => 30
+    2 => if is_leap_year(year) { 29 } else { 28 }
+    _ => 0
+  }
+}
+
+///|
+/// Day of week for a Gregorian date: 0 = Sunday .. 6 = Saturday.
+/// Sakamoto's algorithm.
+pub fn weekday(year : Int32, month : Int32, day : Int32) -> Int32 {
+  let offsets = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4]
+  let mut y = year
+  if month < 3 {
+    y = y - 1
+  }
+  (y + y / 4 - y / 100 + y / 400 + offsets[month - 1] + day) % 7
+}
+
+///|
+fn contains(xs : Array[Int32], v : Int32) -> Bool {
+  for x in xs {
+    if x == v {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn upper(s : String) -> String {
+  let chars = s.to_array()
+  let out : Array[Char] = []
+  for c in chars {
+    let n = c.to_int()
+    if n >= 97 && n <= 122 {
+      out.push((n - 32).unsafe_to_char())
+    } else {
+      out.push(c)
+    }
+  }
+  String::from_array(out)
+}
+
+///|
+fn split_ws(s : String) -> Array[String] {
+  let chars = s.to_array()
+  let words : Array[String] = []
+  let mut current : Array[Char] = []
+  for c in chars {
+    if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+      if current.length() > 0 {
+        words.push(String::from_array(current))
+        current = []
+      }
+    } else {
+      current.push(c)
+    }
+  }
+  if current.length() > 0 {
+    words.push(String::from_array(current))
+  }
+  words
+}
+
+///|
+fn split_char(s : String, sep : Char) -> Array[String] {
+  let chars = s.to_array()
+  let parts : Array[String] = []
+  let mut current : Array[Char] = []
+  for c in chars {
+    if c == sep {
+      parts.push(String::from_array(current))
+      current = []
+    } else {
+      current.push(c)
+    }
+  }
+  parts.push(String::from_array(current))
+  parts
+}
+
+///|
+fn name_value(token : String, kind : Int32) -> Int32? {
+  // kind 0 = month names, kind 1 = weekday names
+  let t = upper(token)
+  if kind == 0 {
+    match t {
+      "JAN" => Some(1)
+      "FEB" => Some(2)
+      "MAR" => Some(3)
+      "APR" => Some(4)
+      "MAY" => Some(5)
+      "JUN" => Some(6)
+      "JUL" => Some(7)
+      "AUG" => Some(8)
+      "SEP" => Some(9)
+      "OCT" => Some(10)
+      "NOV" => Some(11)
+      "DEC" => Some(12)
+      _ => None
+    }
+  } else if kind == 1 {
+    match t {
+      "SUN" => Some(0)
+      "MON" => Some(1)
+      "TUE" => Some(2)
+      "WED" => Some(3)
+      "THU" => Some(4)
+      "FRI" => Some(5)
+      "SAT" => Some(6)
+      _ => None
+    }
+  } else {
+    None
+  }
+}
+
+///|
+fn parse_number(token : String, kind : Int32) -> Result[Int32, String] {
+  match name_value(token, kind) {
+    Some(v) => Ok(v)
+    None => {
+      let chars = token.to_array()
+      if chars.length() == 0 {
+        return Err("empty value")
+      }
+      let mut value = 0
+      for c in chars {
+        let n = c.to_int()
+        if n < 48 || n > 57 {
+          return Err("invalid value: " + token)
+        }
+        value = value * 10 + (n - 48)
+      }
+      Ok(value)
+    }
+  }
+}
+
+///|
+/// Parse one cron field into a sorted, de-duplicated list of values.
+/// Supports `*`, `?`, lists (`1,15`), ranges (`1-5`), steps (`*/10`,
+/// `1-30/2`, `2/5`) and month/weekday names where applicable.
+fn parse_field(
+  field : String,
+  min_v : Int32,
+  max_v : Int32,
+  kind : Int32,
+) -> Result[Array[Int32], String] {
+  let values : Array[Int32] = []
+  let items = split_char(field, ',')
+  for item in items {
+    if item.length() == 0 {
+      return Err("empty list item in field: " + field)
+    }
+    let step_parts = split_char(item, '/')
+    if step_parts.length() > 2 {
+      return Err("invalid step in: " + item)
+    }
+    let mut step = 1
+    if step_parts.length() == 2 {
+      match parse_number(step_parts[1], -1) {
+        Ok(v) => step = v
+        Err(e) => return Err(e)
+      }
+      if step <= 0 {
+        return Err("step must be positive: " + item)
+      }
+    }
+    let base = step_parts[0]
+    let mut lo = min_v
+    let mut hi = max_v
+    if base == "*" || base == "?" {
+      lo = min_v
+      hi = max_v
+    } else {
+      let range_parts = split_char(base, '-')
+      if range_parts.length() == 1 {
+        match parse_number(range_parts[0], kind) {
+          Ok(v) => {
+            lo = v
+            hi = if step_parts.length() == 2 { max_v } else { v }
+          }
+          Err(e) => return Err(e)
+        }
+      } else if range_parts.length() == 2 {
+        match parse_number(range_parts[0], kind) {
+          Ok(v) => lo = v
+          Err(e) => return Err(e)
+        }
+        match parse_number(range_parts[1], kind) {
+          Ok(v) => hi = v
+          Err(e) => return Err(e)
+        }
+      } else {
+        return Err("invalid range: " + base)
+      }
+    }
+    if lo < min_v || hi > max_v || lo > hi {
+      return Err(
+        "value out of range " +
+        min_v.to_string() +
+        "-" +
+        max_v.to_string() +
+        ": " +
+        item,
+      )
+    }
+    let mut v = lo
+    while v <= hi {
+      if !contains(values, v) {
+        values.push(v)
+      }
+      v = v + step
+    }
+  }
+  values.sort()
+  Ok(values)
+}
+
+///|
+fn expand_alias(expr : String) -> String {
+  match upper(expr) {
+    "@YEARLY" | "@ANNUALLY" => "0 0 1 1 *"
+    "@MONTHLY" => "0 0 1 * *"
+    "@WEEKLY" => "0 0 * * 0"
+    "@DAILY" | "@MIDNIGHT" => "0 0 * * *"
+    "@HOURLY" => "0 * * * *"
+    _ => expr
+  }
+}
+
+///|
+/// Parse a 5-field cron expression, or an alias such as `@daily`.
+///
+/// # Example
+/// ```mbt check
+/// test {
+///   let cron = @moonbit-cron.parse("0 9 * * MON-FRI").unwrap()
+///   assert_eq(cron.hours, [9])
+/// }
+/// ```
+pub fn parse(expr : String) -> Result[Cron, String] {
+  let expanded = expand_alias(expr)
+  let fields = split_ws(expanded)
+  if fields.length() != 5 {
+    return Err(
+      "expected 5 fields (minute hour day-of-month month day-of-week), got " +
+      fields.length().to_string(),
+    )
+  }
+  let minutes = match parse_field(fields[0], 0, 59, -1) {
+    Ok(v) => v
+    Err(e) => return Err("minute: " + e)
+  }
+  let hours = match parse_field(fields[1], 0, 23, -1) {
+    Ok(v) => v
+    Err(e) => return Err("hour: " + e)
+  }
+  let dom = match parse_field(fields[2], 1, 31, -1) {
+    Ok(v) => v
+    Err(e) => return Err("day-of-month: " + e)
+  }
+  let months = match parse_field(fields[3], 1, 12, 0) {
+    Ok(v) => v
+    Err(e) => return Err("month: " + e)
+  }
+  // Day-of-week accepts 0-7, where both 0 and 7 mean Sunday.
+  let dow_raw = match parse_field(fields[4], 0, 7, 1) {
+    Ok(v) => v
+    Err(e) => return Err("day-of-week: " + e)
+  }
+  let dow : Array[Int32] = []
+  for d in dow_raw {
+    let normalized = if d == 7 { 0 } else { d }
+    if !contains(dow, normalized) {
+      dow.push(normalized)
+    }
+  }
+  dow.sort()
+  Ok({
+    minutes,
+    hours,
+    days_of_month: dom,
+    months,
+    days_of_week: dow,
+    dom_restricted: fields[2] != "*" && fields[2] != "?",
+    dow_restricted: fields[4] != "*" && fields[4] != "?",
+    source: expr,
+  })
+}
+
+///|
+/// Whether the schedule fires at `dt` (minute resolution).
+/// When both day-of-month and day-of-week are restricted, standard cron
+/// semantics apply: a day matches if either field matches.
+pub fn Cron::matches(self : Cron, dt : DateTime) -> Bool {
+  if !contains(self.minutes, dt.minute) {
+    return false
+  }
+  if !contains(self.hours, dt.hour) {
+    return false
+  }
+  if !contains(self.months, dt.month) {
+    return false
+  }
+  let dom_ok = contains(self.days_of_month, dt.day)
+  let dow_ok = contains(self.days_of_week, weekday(dt.year, dt.month, dt.day))
+  if self.dom_restricted && self.dow_restricted {
+    dom_ok || dow_ok
+  } else if self.dom_restricted {
+    dom_ok
+  } else if self.dow_restricted {
+    dow_ok
+  } else {
+    true
+  }
+}
+
+///|
+fn next_day(dt : DateTime) -> DateTime {
+  if dt.day < days_in_month(dt.year, dt.month) {
+    { ..dt, day: dt.day + 1, hour: 0, minute: 0, }
+  } else if dt.month < 12 {
+    { year: dt.year, month: dt.month + 1, day: 1, hour: 0, minute: 0, }
+  } else {
+    { year: dt.year + 1, month: 1, day: 1, hour: 0, minute: 0, }
+  }
+}
+
+///|
+/// The first fire time strictly after `dt`, searching up to ~5 years.
+/// Returns `None` for impossible schedules such as `0 0 30 2 *`.
+pub fn Cron::next_after(self : Cron, dt : DateTime) -> DateTime? {
+  // Start at the next minute.
+  let mut cur : DateTime = if dt.minute < 59 {
+    { ..dt, minute: dt.minute + 1, }
+  } else if dt.hour < 23 {
+    { ..dt, hour: dt.hour + 1, minute: 0, }
+  } else {
+    next_day(dt)
+  }
+  let mut days_left = 366 * 5
+  while days_left >= 0 {
+    if contains(self.months, cur.month) {
+      let dom_ok = contains(self.days_of_month, cur.day)
+      let dow_ok = contains(
+        self.days_of_week,
+        weekday(cur.year, cur.month, cur.day),
+      )
+      let day_ok = if self.dom_restricted && self.dow_restricted {
+        dom_ok || dow_ok
+      } else if self.dom_restricted {
+        dom_ok
+      } else if self.dow_restricted {
+        dow_ok
+      } else {
+        true
+      }
+      if day_ok {
+        for h in self.hours {
+          if h >= cur.hour {
+            for m in self.minutes {
+              if h > cur.hour || m >= cur.minute {
+                return Some({ ..cur, hour: h, minute: m, })
+              }
+            }
+          }
+        }
+      }
+    }
+    cur = next_day(cur)
+    days_left = days_left - 1
+  }
+  None
+}
+
+///|
+/// The next `n` fire times strictly after `dt`.
+pub fn Cron::next_n(self : Cron, dt : DateTime, n : Int32) -> Array[DateTime] {
+  let out : Array[DateTime] = []
+  let mut cur = dt
+  let mut i = 0
+  while i < n {
+    match self.next_after(cur) {
+      Some(next) => {
+        out.push(next)
+        cur = next
+      }
+      None => return out
+    }
+    i = i + 1
+  }
+  out
+}
+
+///|
+fn pad2(v : Int32) -> String {
+  if v < 10 {
+    "0" + v.to_string()
+  } else {
+    v.to_string()
+  }
+}
+
+///|
+/// Format as `YYYY-MM-DD HH:MM`.
+pub fn DateTime::to_string(self : DateTime) -> String {
+  self.year.to_string() +
+  "-" +
+  pad2(self.month) +
+  "-" +
+  pad2(self.day) +
+  " " +
+  pad2(self.hour) +
+  ":" +
+  pad2(self.minute)
+}
