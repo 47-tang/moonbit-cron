@@ -2,14 +2,18 @@
 
 A cron expression parser and next-run calculator written in MoonBit.
 
-Parse a standard 5-field cron expression, test whether a schedule fires at a
-given minute, and compute upcoming fire times — with correct handling of
+Parse a standard 5-field (or extended 6-field, with seconds) cron
+expression, test whether a schedule fires at a given time, compute
+upcoming fire times, describe the schedule in plain English or Chinese,
+and detect collisions between two schedules — with correct handling of
 month lengths, leap years, and the standard day-of-month / day-of-week
 "OR" rule.
 
 ## Features
 
 - 5 fields: `minute hour day-of-month month day-of-week`
+- 6 fields with seconds: `second minute hour day-of-month month
+  day-of-week` (a 5-field schedule fires at second 0)
 - `*` and `?` wildcards, lists (`1,15`), ranges (`9-17`), steps (`*/15`,
   `1-30/2`, `2/20`)
 - Month and weekday names (`JAN`–`DEC`, `SUN`–`SAT`), case-insensitive
@@ -19,23 +23,42 @@ month lengths, leap years, and the standard day-of-month / day-of-week
 - Validation with descriptive errors (out-of-range values, bad steps, …)
 - `next_after` / `next_n` search up to ~5 years; impossible schedules such
   as `0 0 30 2 *` return `None` instead of looping forever
+- `between(start, end, limit)` enumerates fire times in a window
+- Fixed UTC offset support: `matches_in_offset`, `next_after_in_offset`,
+  `next_n_in_offset` (for example offset `480` = UTC+08:00). Only fixed
+  offsets — no daylight-saving or named-timezone database; pass the
+  offset in effect for the date in question
+- Human-readable descriptions: `describe()` in English
+  (`"Every weekday at 09:00"`) and `describe_zh()` in Chinese
+  (`"工作日 09:00"`)
+- Conflict detection: `first_conflict`, `conflicts_with` and
+  `conflicts_between` find times at which two schedules fire together
 
 ## Usage
 
 ```moonbit
 let cron = @moonbit-cron.parse("0 9 * * MON-FRI").unwrap()
+println(cron.describe())    // Every weekday at 09:00
+println(cron.describe_zh()) // 工作日 09:00
 
 let start : @moonbit-cron.DateTime = {
-  year: 2026, month: 12, day: 24, hour: 12, minute: 0,
+  year: 2026, month: 12, day: 24, hour: 12, minute: 0, second: 0,
 }
 
 for run in cron.next_n(start, 5) {
   println(run.to_string()) // 2026-12-25 09:00, 2026-12-28 09:00, ...
 }
 
-let fires = cron.matches({
-  year: 2026, month: 12, day: 28, hour: 9, minute: 0,
-}) // true (Monday)
+// With seconds:
+let every20 = @moonbit-cron.parse("*/20 * * * * *").unwrap()
+println(every20.describe()) // Every 20 seconds
+
+// A 09:00 schedule in UTC+08:00 fires at 01:00 UTC:
+let next_utc = cron.next_after_in_offset(start, 480)
+
+// Do two schedules ever collide?
+let daily = @moonbit-cron.parse("0 9 * * *").unwrap()
+let collides = cron.conflicts_with(daily, start, 7) // true
 ```
 
 ## Semantics
@@ -45,8 +68,10 @@ semantics apply: a day matches if **either** field matches. For example
 `0 9 1 * MON` fires at 09:00 on the 1st of every month **and** on every
 Monday.
 
-Times are minute-resolution and timezone-naive; the caller decides which
-timezone the `DateTime` values represent.
+Plain `matches` / `next_after` are timezone-naive: the caller decides
+which timezone the `DateTime` values represent. The `*_in_offset`
+variants take UTC times plus a fixed offset in minutes and handle the
+conversion (including date rollover) for you.
 
 ## Run the demo
 
