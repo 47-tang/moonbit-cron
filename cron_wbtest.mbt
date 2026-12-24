@@ -339,3 +339,55 @@ test "describe in Chinese" {
     "每月1日、15日 08:30",
   )
 }
+
+///|
+test "between enumerates a window with a limit" {
+  let cron = parse("0 9 * * MON-FRI").unwrap()
+  let runs = cron.between(
+    { year: 2026, month: 12, day: 24, hour: 0, minute: 0, second: 0, },
+    { year: 2026, month: 12, day: 29, hour: 9, minute: 0, second: 0, },
+    100,
+  )
+  assert_eq(runs.length(), 4)
+  assert_eq(runs[0].to_string(), "2026-12-24 09:00")
+  assert_eq(runs[3].to_string(), "2026-12-29 09:00")
+  // The limit caps dense schedules.
+  let dense = parse("* * * * * *").unwrap()
+  let capped = dense.between(
+    { year: 2026, month: 12, day: 24, hour: 0, minute: 0, second: 0, },
+    { year: 2026, month: 12, day: 25, hour: 0, minute: 0, second: 0, },
+    5,
+  )
+  assert_eq(capped.length(), 5)
+}
+
+///|
+test "conflict detection between schedules" {
+  let start : DateTime = {
+    year: 2026,
+    month: 12,
+    day: 24,
+    hour: 0,
+    minute: 0,
+    second: 0,
+  }
+  let weekdays = parse("0 9 * * MON-FRI").unwrap()
+  let daily = parse("0 9 * * *").unwrap()
+  let weekends = parse("0 9 * * SAT,SUN").unwrap()
+  let half_hourly = parse("30 9 * * *").unwrap()
+  assert_true(weekdays.conflicts_with(daily, start, 7))
+  let first = weekdays.first_conflict(daily, start, 7).unwrap()
+  assert_eq(first.to_string(), "2026-12-24 09:00")
+  // Weekday and weekend 09:00 schedules never collide.
+  assert_false(weekdays.conflicts_with(weekends, start, 366))
+  // Same hour, different minute: no collision.
+  assert_false(daily.conflicts_with(half_hourly, start, 30))
+  let hits = weekdays.conflicts_between(
+    daily,
+    start,
+    { year: 2026, month: 12, day: 29, hour: 0, minute: 0, second: 0, },
+    100,
+  )
+  assert_eq(hits.length(), 3)
+  assert_eq(hits[2].to_string(), "2026-12-28 09:00")
+}

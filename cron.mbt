@@ -1020,3 +1020,118 @@ pub fn Cron::describe_zh(self : Cron) -> String {
   }
   self.describe()
 }
+
+///|
+/// All fire times in the half-open interval `(start, end]`, in order.
+/// At most `limit` times are returned, so dense schedules (for example
+/// every second over a long window) cannot run away.
+pub fn Cron::between(
+  self : Cron,
+  start : DateTime,
+  end : DateTime,
+  limit : Int32,
+) -> Array[DateTime] {
+  let out : Array[DateTime] = []
+  let mut cur = start
+  while out.length() < limit {
+    match self.next_after(cur) {
+      Some(next) => {
+        if next.epoch_seconds() > end.epoch_seconds() {
+          return out
+        }
+        out.push(next)
+        cur = next
+      }
+      None => return out
+    }
+  }
+  out
+}
+
+///|
+/// The first time strictly after `start` at which both schedules fire
+/// together, searching up to `max_days` ahead. Returns `None` when the
+/// schedules never collide in that window (for example a weekday
+/// schedule and a weekend schedule).
+pub fn Cron::first_conflict(
+  self : Cron,
+  other : Cron,
+  start : DateTime,
+  max_days : Int32,
+) -> DateTime? {
+  let deadline = start.add_seconds(max_days * 86400).epoch_seconds()
+  let mut a = match self.next_after(start) {
+    Some(v) => v
+    None => return None
+  }
+  let mut b = match other.next_after(start) {
+    Some(v) => v
+    None => return None
+  }
+  let mut steps = 0
+  while steps < 100000 {
+    let ea = a.epoch_seconds()
+    let eb = b.epoch_seconds()
+    if ea > deadline || eb > deadline {
+      return None
+    }
+    if ea == eb {
+      return Some(a)
+    }
+    if ea < eb {
+      // Advance `a` to just before `b`, then take its next fire time.
+      match self.next_after(b.add_seconds(-1)) {
+        Some(v) => a = v
+        None => return None
+      }
+    } else {
+      match other.next_after(a.add_seconds(-1)) {
+        Some(v) => b = v
+        None => return None
+      }
+    }
+    steps = steps + 1
+  }
+  None
+}
+
+///|
+/// Whether the two schedules ever fire at the same time within
+/// `max_days` after `start`.
+pub fn Cron::conflicts_with(
+  self : Cron,
+  other : Cron,
+  start : DateTime,
+  max_days : Int32,
+) -> Bool {
+  self.first_conflict(other, start, max_days) is Some(_)
+}
+
+///|
+/// All times in `(start, end]` at which both schedules fire together,
+/// at most `limit` of them.
+pub fn Cron::conflicts_between(
+  self : Cron,
+  other : Cron,
+  start : DateTime,
+  end : DateTime,
+  limit : Int32,
+) -> Array[DateTime] {
+  let out : Array[DateTime] = []
+  let mut cur = start
+  while out.length() < limit {
+    let remaining_days = ((end.epoch_seconds() - cur.epoch_seconds()) / 86400L).to_int() +
+      1
+    match self.first_conflict(other, cur, remaining_days) {
+      Some(hit) => {
+        if hit.epoch_seconds() > end.epoch_seconds() {
+          return out
+        }
+        out.push(hit)
+        cur = hit
+      }
+      None => return out
+    }
+  }
+  out
+}
