@@ -301,3 +301,41 @@ test "fixed UTC offset schedules" {
   assert_eq(runs[0].to_string(), "2026-12-28 14:00")
   assert_eq(runs[1].to_string(), "2026-12-29 14:00")
 }
+
+///|
+test "describe in English" {
+  assert_eq(
+    parse("0 9 * * MON-FRI").unwrap().describe(),
+    "Every weekday at 09:00",
+  )
+  assert_eq(parse("*/15 * * * *").unwrap().describe(), "Every 15 minutes")
+  assert_eq(parse("* * * * *").unwrap().describe(), "Every minute")
+  assert_eq(parse("@hourly").unwrap().describe(), "Every hour")
+  assert_eq(parse("0 0 * * 0").unwrap().describe(), "Every Sunday at 00:00")
+  assert_eq(parse("30 8 * * *").unwrap().describe(), "Every day at 08:30")
+  assert_eq(
+    parse("30 8 1,15 * *").unwrap().describe(),
+    "On day 1 and 15 of the month at 08:30",
+  )
+  assert_eq(parse("0 0 1 1 *").unwrap().describe(), "On January 1 at 00:00")
+  assert_eq(parse("0 12 29 2 *").unwrap().describe(), "On February 29 at 12:00")
+  assert_eq(parse("*/30 * * * * *").unwrap().describe(), "Every 30 seconds")
+  assert_eq(parse("15 30 8 * * *").unwrap().describe(), "Every day at 08:30:15")
+  assert_eq(
+    parse("0 9-17 * * MON-FRI").unwrap().describe(),
+    "At minute 0 past hour 9, 10, 11, 12, 13, 14, 15, 16, and 17 on weekdays",
+  )
+}
+
+///|
+test "describe in Chinese" {
+  assert_eq(parse("0 9 * * MON-FRI").unwrap().describe_zh(), "工作日 09:00")
+  assert_eq(parse("*/15 * * * *").unwrap().describe_zh(), "每15分钟")
+  assert_eq(parse("30 8 * * *").unwrap().describe_zh(), "每天 08:30")
+  assert_eq(parse("0 0 * * 0").unwrap().describe_zh(), "每周日 00:00")
+  assert_eq(parse("0 0 1 1 *").unwrap().describe_zh(), "每年1月1日 00:00")
+  assert_eq(
+    parse("30 8 1,15 * *").unwrap().describe_zh(),
+    "每月1日、15日 08:30",
+  )
+}

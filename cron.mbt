@@ -636,3 +636,387 @@ pub fn Cron::next_n_in_offset(
   }
   out
 }
+
+///|
+fn is_full(xs : Array[Int32], min_v : Int32, max_v : Int32) -> Bool {
+  xs.length() == max_v - min_v + 1
+}
+
+///|
+/// If `xs` is an even step starting at `min_v` (e.g. `[0, 15, 30, 45]`
+/// in 0-59), return the step; otherwise `None`.
+fn step_of(xs : Array[Int32], min_v : Int32, max_v : Int32) -> Int32? {
+  if xs.length() < 2 || xs[0] != min_v {
+    return None
+  }
+  let step = xs[1] - xs[0]
+  if step <= 0 {
+    return None
+  }
+  let mut expected = min_v
+  for x in xs {
+    if x != expected {
+      return None
+    }
+    expected = expected + step
+  }
+  if expected - step + step <= max_v && expected <= max_v {
+    // The step does not cover the whole range evenly from the top,
+    // e.g. [0, 20] in 0-59 would also fire at 40.
+    return None
+  }
+  Some(step)
+}
+
+///|
+fn join_strs(parts : Array[String], sep : String) -> String {
+  let mut out = ""
+  let mut first = true
+  for part in parts {
+    if first {
+      out = part
+      first = false
+    } else {
+      out = out + sep + part
+    }
+  }
+  out
+}
+
+///|
+fn join_and(parts : Array[String]) -> String {
+  if parts.length() == 0 {
+    ""
+  } else if parts.length() == 1 {
+    parts[0]
+  } else if parts.length() == 2 {
+    parts[0] + " and " + parts[1]
+  } else {
+    let head : Array[String] = []
+    let mut i = 0
+    while i < parts.length() - 1 {
+      head.push(parts[i])
+      i = i + 1
+    }
+    join_strs(head, ", ") + ", and " + parts[parts.length() - 1]
+  }
+}
+
+///|
+fn weekday_name(d : Int32) -> String {
+  match d {
+    0 => "Sunday"
+    1 => "Monday"
+    2 => "Tuesday"
+    3 => "Wednesday"
+    4 => "Thursday"
+    5 => "Friday"
+    6 => "Saturday"
+    _ => d.to_string()
+  }
+}
+
+///|
+fn month_name(m : Int32) -> String {
+  match m {
+    1 => "January"
+    2 => "February"
+    3 => "March"
+    4 => "April"
+    5 => "May"
+    6 => "June"
+    7 => "July"
+    8 => "August"
+    9 => "September"
+    10 => "October"
+    11 => "November"
+    12 => "December"
+    _ => m.to_string()
+  }
+}
+
+///|
+fn same_values(xs : Array[Int32], ys : Array[Int32]) -> Bool {
+  if xs.length() != ys.length() {
+    return false
+  }
+  let mut i = 0
+  while i < xs.length() {
+    if xs[i] != ys[i] {
+      return false
+    }
+    i = i + 1
+  }
+  true
+}
+
+///|
+fn Cron::time_of_day(self : Cron) -> String {
+  let base = pad2(self.hours[0]) + ":" + pad2(self.minutes[0])
+  if self.has_seconds {
+    base + ":" + pad2(self.seconds[0])
+  } else {
+    base
+  }
+}
+
+///|
+fn Cron::day_unrestricted(self : Cron) -> Bool {
+  !self.dom_restricted && !self.dow_restricted
+}
+
+///|
+/// A human-readable English description of the schedule, for example
+/// `"Every weekday at 09:00"` for `0 9 * * MON-FRI` and
+/// `"Every 15 minutes"` for `*/15 * * * *`.
+pub fn Cron::describe(self : Cron) -> String {
+  let months_full = is_full(self.months, 1, 12)
+  // Frequent schedules get a short form.
+  if self.day_unrestricted() && months_full {
+    if self.has_seconds &&
+      is_full(self.minutes, 0, 59) &&
+      is_full(self.hours, 0, 23) {
+      if is_full(self.seconds, 0, 59) {
+        return "Every second"
+      }
+      match step_of(self.seconds, 0, 59) {
+        Some(step) => return "Every " + step.to_string() + " seconds"
+        None => ()
+      }
+      if self.seconds.length() == 1 {
+        return "At second " + self.seconds[0].to_string() + " of every minute"
+      }
+    }
+    if self.seconds.length() == 1 &&
+      self.seconds[0] == 0 &&
+      is_full(self.hours, 0, 23) {
+      if is_full(self.minutes, 0, 59) {
+        return "Every minute"
+      }
+      match step_of(self.minutes, 0, 59) {
+        Some(step) => return "Every " + step.to_string() + " minutes"
+        None => ()
+      }
+    }
+    if self.minutes.length() == 1 &&
+      is_full(self.hours, 0, 23) &&
+      self.seconds.length() == 1 &&
+      self.seconds[0] == 0 {
+      if self.minutes[0] == 0 {
+        return "Every hour"
+      }
+      return "Every hour at minute " + self.minutes[0].to_string()
+    }
+  }
+  // Single time of day: "<day phrase> at HH:MM[:SS]".
+  if self.hours.length() == 1 &&
+    self.minutes.length() == 1 &&
+    self.seconds.length() == 1 {
+    let at = " at " + self.time_of_day()
+    if self.dom_restricted &&
+      self.days_of_month.length() == 1 &&
+      !self.dow_restricted &&
+      self.months.length() == 1 {
+      return "On " +
+        month_name(self.months[0]) +
+        " " +
+        self.days_of_month[0].to_string() +
+        at
+    }
+    let mut phrase = ""
+    if self.day_unrestricted() {
+      phrase = "Every day"
+    } else if self.dow_restricted && !self.dom_restricted {
+      if same_values(self.days_of_week, [1, 2, 3, 4, 5]) {
+        phrase = "Every weekday"
+      } else if same_values(self.days_of_week, [0, 6]) {
+        phrase = "Every weekend day"
+      } else {
+        let names : Array[String] = []
+        for d in self.days_of_week {
+          names.push(weekday_name(d))
+        }
+        phrase = "Every " + join_and(names)
+      }
+    } else if self.dom_restricted && !self.dow_restricted {
+      let days : Array[String] = []
+      for d in self.days_of_month {
+        days.push(d.to_string())
+      }
+      phrase = "On day " + join_and(days) + " of the month"
+    } else {
+      // Both restricted: standard cron OR semantics.
+      let days : Array[String] = []
+      for d in self.days_of_month {
+        days.push(d.to_string())
+      }
+      let names : Array[String] = []
+      for d in self.days_of_week {
+        names.push(weekday_name(d) + "s")
+      }
+      phrase = "On day " +
+        join_and(days) +
+        " of the month and on " +
+        join_and(names) +
+        " (either condition)"
+    }
+    let mut out = phrase + at
+    if !months_full {
+      let names : Array[String] = []
+      for m in self.months {
+        names.push(month_name(m))
+      }
+      out = out + " in " + join_and(names)
+    }
+    return out
+  }
+  // General fallback: enumerate the time fields.
+  let minute_parts : Array[String] = []
+  for m in self.minutes {
+    minute_parts.push(m.to_string())
+  }
+  let hour_parts : Array[String] = []
+  for h in self.hours {
+    hour_parts.push(h.to_string())
+  }
+  let mut out = "At minute " +
+    join_and(minute_parts) +
+    " past hour " +
+    join_and(hour_parts)
+  if self.has_seconds {
+    let second_parts : Array[String] = []
+    for s in self.seconds {
+      second_parts.push(s.to_string())
+    }
+    out = out + ", at second " + join_and(second_parts)
+  }
+  if self.dow_restricted && !self.dom_restricted {
+    if same_values(self.days_of_week, [1, 2, 3, 4, 5]) {
+      out = out + " on weekdays"
+    } else {
+      let names : Array[String] = []
+      for d in self.days_of_week {
+        names.push(weekday_name(d) + "s")
+      }
+      out = out + " on " + join_and(names)
+    }
+  } else if self.dom_restricted {
+    let days : Array[String] = []
+    for d in self.days_of_month {
+      days.push(d.to_string())
+    }
+    out = out + " on day " + join_and(days) + " of the month"
+  }
+  if !months_full {
+    let names : Array[String] = []
+    for m in self.months {
+      names.push(month_name(m))
+    }
+    out = out + " in " + join_and(names)
+  }
+  out
+}
+
+///|
+fn weekday_name_zh(d : Int32) -> String {
+  match d {
+    0 => "周日"
+    1 => "周一"
+    2 => "周二"
+    3 => "周三"
+    4 => "周四"
+    5 => "周五"
+    6 => "周六"
+    _ => d.to_string()
+  }
+}
+
+///|
+/// A human-readable Chinese description of the schedule, for example
+/// `"工作日 09:00"` for `0 9 * * MON-FRI` and `"每15分钟"` for
+/// `*/15 * * * *`. Uncommon shapes fall back to the English
+/// description.
+pub fn Cron::describe_zh(self : Cron) -> String {
+  let months_full = is_full(self.months, 1, 12)
+  if self.day_unrestricted() && months_full {
+    if self.has_seconds &&
+      is_full(self.minutes, 0, 59) &&
+      is_full(self.hours, 0, 23) {
+      if is_full(self.seconds, 0, 59) {
+        return "每秒"
+      }
+      match step_of(self.seconds, 0, 59) {
+        Some(step) => return "每" + step.to_string() + "秒"
+        None => ()
+      }
+    }
+    if self.seconds.length() == 1 &&
+      self.seconds[0] == 0 &&
+      is_full(self.hours, 0, 23) {
+      if is_full(self.minutes, 0, 59) {
+        return "每分钟"
+      }
+      match step_of(self.minutes, 0, 59) {
+        Some(step) => return "每" + step.to_string() + "分钟"
+        None => ()
+      }
+    }
+    if self.minutes.length() == 1 &&
+      self.minutes[0] == 0 &&
+      is_full(self.hours, 0, 23) &&
+      self.seconds.length() == 1 &&
+      self.seconds[0] == 0 {
+      return "每小时"
+    }
+  }
+  if self.hours.length() == 1 &&
+    self.minutes.length() == 1 &&
+    self.seconds.length() == 1 {
+    let at = " " + self.time_of_day()
+    if self.dom_restricted &&
+      self.days_of_month.length() == 1 &&
+      !self.dow_restricted &&
+      self.months.length() == 1 {
+      return "每年" +
+        self.months[0].to_string() +
+        "月" +
+        self.days_of_month[0].to_string() +
+        "日" +
+        at
+    }
+    let mut phrase = ""
+    if self.day_unrestricted() {
+      phrase = "每天"
+    } else if self.dow_restricted && !self.dom_restricted {
+      if same_values(self.days_of_week, [1, 2, 3, 4, 5]) {
+        phrase = "工作日"
+      } else if same_values(self.days_of_week, [0, 6]) {
+        phrase = "周末"
+      } else {
+        let names : Array[String] = []
+        for d in self.days_of_week {
+          names.push(weekday_name_zh(d))
+        }
+        phrase = "每" + join_strs(names, "、")
+      }
+    } else if self.dom_restricted && !self.dow_restricted {
+      let days : Array[String] = []
+      for d in self.days_of_month {
+        days.push(d.to_string() + "日")
+      }
+      phrase = "每月" + join_strs(days, "、")
+    } else {
+      return self.describe()
+    }
+    let mut out = phrase + at
+    if !months_full {
+      let names : Array[String] = []
+      for m in self.months {
+        names.push(m.to_string() + "月")
+      }
+      out = out + "（" + join_strs(names, "、") + "）"
+    }
+    return out
+  }
+  self.describe()
+}
