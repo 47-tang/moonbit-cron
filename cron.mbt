@@ -1,6 +1,6 @@
 ///|
-/// A minute-resolution date/time. `month` is 1-12, `day` is 1-31,
-/// `hour` is 0-23 and `minute` is 0-59.
+/// A second-resolution date/time. `month` is 1-12, `day` is 1-31,
+/// `hour` is 0-23, `minute` and `second` are 0-59.
 #derive(Eq, Debug)
 pub(all) struct DateTime {
   year : Int32
@@ -8,13 +8,19 @@ pub(all) struct DateTime {
   day : Int32
   hour : Int32
   minute : Int32
+  second : Int32
 }
 
 ///|
-/// A parsed 5-field cron expression:
-/// `minute hour day-of-month month day-of-week`.
+/// A parsed cron expression. The classic 5-field form is
+/// `minute hour day-of-month month day-of-week`; the extended 6-field
+/// form prepends a seconds field:
+/// `second minute hour day-of-month month day-of-week`.
+/// A 5-field schedule fires at second 0 of each matching minute.
 #derive(Debug)
 pub(all) struct Cron {
+  seconds : Array[Int32]
+  has_seconds : Bool
   minutes : Array[Int32]
   hours : Array[Int32]
   days_of_month : Array[Int32]
@@ -267,42 +273,56 @@ fn expand_alias(expr : String) -> String {
 }
 
 ///|
-/// Parse a 5-field cron expression, or an alias such as `@daily`.
+/// Parse a 5-field or 6-field (with seconds) cron expression, or an
+/// alias such as `@daily`.
 ///
 /// # Example
 /// ```mbt check
 /// test {
 ///   let cron = @moonbit-cron.parse("0 9 * * MON-FRI").unwrap()
 ///   assert_eq(cron.hours, [9])
+///   let with_seconds = @moonbit-cron.parse("30 0 9 * * MON-FRI").unwrap()
+///   assert_eq(with_seconds.seconds, [30])
 /// }
 /// ```
 pub fn parse(expr : String) -> Result[Cron, String] {
   let expanded = expand_alias(expr)
   let fields = split_ws(expanded)
-  if fields.length() != 5 {
+  if fields.length() != 5 && fields.length() != 6 {
     return Err(
-      "expected 5 fields (minute hour day-of-month month day-of-week), got " +
+      "expected 5 fields (minute hour day-of-month month day-of-week) or " +
+      "6 fields (second minute hour day-of-month month day-of-week), got " +
       fields.length().to_string(),
     )
   }
-  let minutes = match parse_field(fields[0], 0, 59, -1) {
+  let has_seconds = fields.length() == 6
+  let base = if has_seconds { 1 } else { 0 }
+  let seconds = if has_seconds {
+    match parse_field(fields[0], 0, 59, -1) {
+      Ok(v) => v
+      Err(e) => return Err("second: " + e)
+    }
+  } else {
+    [0]
+  }
+  let minutes = match parse_field(fields[base], 0, 59, -1) {
     Ok(v) => v
     Err(e) => return Err("minute: " + e)
   }
-  let hours = match parse_field(fields[1], 0, 23, -1) {
+  let hours = match parse_field(fields[base + 1], 0, 23, -1) {
     Ok(v) => v
     Err(e) => return Err("hour: " + e)
   }
-  let dom = match parse_field(fields[2], 1, 31, -1) {
+  let dom = match parse_field(fields[base + 2], 1, 31, -1) {
     Ok(v) => v
     Err(e) => return Err("day-of-month: " + e)
   }
-  let months = match parse_field(fields[3], 1, 12, 0) {
+  let months = match parse_field(fields[base + 3], 1, 12, 0) {
     Ok(v) => v
     Err(e) => return Err("month: " + e)
   }
   // Day-of-week accepts 0-7, where both 0 and 7 mean Sunday.
-  let dow_raw = match parse_field(fields[4], 0, 7, 1) {
+  let dow_raw = match parse_field(fields[base + 4], 0, 7, 1) {
     Ok(v) => v
     Err(e) => return Err("day-of-week: " + e)
   }
@@ -315,22 +335,27 @@ pub fn parse(expr : String) -> Result[Cron, String] {
   }
   dow.sort()
   Ok({
+    seconds,
+    has_seconds,
     minutes,
     hours,
     days_of_month: dom,
     months,
     days_of_week: dow,
-    dom_restricted: fields[2] != "*" && fields[2] != "?",
-    dow_restricted: fields[4] != "*" && fields[4] != "?",
+    dom_restricted: fields[base + 2] != "*" && fields[base + 2] != "?",
+    dow_restricted: fields[base + 4] != "*" && fields[base + 4] != "?",
     source: expr,
   })
 }
 
 ///|
-/// Whether the schedule fires at `dt` (minute resolution).
+/// Whether the schedule fires at `dt` (second resolution).
 /// When both day-of-month and day-of-week are restricted, standard cron
 /// semantics apply: a day matches if either field matches.
 pub fn Cron::matches(self : Cron, dt : DateTime) -> Bool {
+  if !contains(self.seconds, dt.second) {
+    return false
+  }
   if !contains(self.minutes, dt.minute) {
     return false
   }
@@ -356,11 +381,18 @@ pub fn Cron::matches(self : Cron, dt : DateTime) -> Bool {
 ///|
 fn next_day(dt : DateTime) -> DateTime {
   if dt.day < days_in_month(dt.year, dt.month) {
-    { ..dt, day: dt.day + 1, hour: 0, minute: 0, }
+    { ..dt, day: dt.day + 1, hour: 0, minute: 0, second: 0, }
   } else if dt.month < 12 {
-    { year: dt.year, month: dt.month + 1, day: 1, hour: 0, minute: 0, }
+    {
+      year: dt.year,
+      month: dt.month + 1,
+      day: 1,
+      hour: 0,
+      minute: 0,
+      second: 0,
+    }
   } else {
-    { year: dt.year + 1, month: 1, day: 1, hour: 0, minute: 0, }
+    { year: dt.year + 1, month: 1, day: 1, hour: 0, minute: 0, second: 0, }
   }
 }
 
@@ -368,11 +400,13 @@ fn next_day(dt : DateTime) -> DateTime {
 /// The first fire time strictly after `dt`, searching up to ~5 years.
 /// Returns `None` for impossible schedules such as `0 0 30 2 *`.
 pub fn Cron::next_after(self : Cron, dt : DateTime) -> DateTime? {
-  // Start at the next minute.
-  let mut cur : DateTime = if dt.minute < 59 {
-    { ..dt, minute: dt.minute + 1, }
+  // Start at the next second.
+  let mut cur : DateTime = if dt.second < 59 {
+    { ..dt, second: dt.second + 1, }
+  } else if dt.minute < 59 {
+    { ..dt, minute: dt.minute + 1, second: 0, }
   } else if dt.hour < 23 {
-    { ..dt, hour: dt.hour + 1, minute: 0, }
+    { ..dt, hour: dt.hour + 1, minute: 0, second: 0, }
   } else {
     next_day(dt)
   }
@@ -398,7 +432,11 @@ pub fn Cron::next_after(self : Cron, dt : DateTime) -> DateTime? {
           if h >= cur.hour {
             for m in self.minutes {
               if h > cur.hour || m >= cur.minute {
-                return Some({ ..cur, hour: h, minute: m, })
+                for sec in self.seconds {
+                  if h > cur.hour || m > cur.minute || sec >= cur.second {
+                    return Some({ ..cur, hour: h, minute: m, second: sec, })
+                  }
+                }
               }
             }
           }
@@ -440,8 +478,28 @@ fn pad2(v : Int32) -> String {
 }
 
 ///|
-/// Format as `YYYY-MM-DD HH:MM`.
+/// Format as `YYYY-MM-DD HH:MM`, with `:SS` appended when the second
+/// is non-zero.
 pub fn DateTime::to_string(self : DateTime) -> String {
+  let base = self.year.to_string() +
+    "-" +
+    pad2(self.month) +
+    "-" +
+    pad2(self.day) +
+    " " +
+    pad2(self.hour) +
+    ":" +
+    pad2(self.minute)
+  if self.second == 0 {
+    base
+  } else {
+    base + ":" + pad2(self.second)
+  }
+}
+
+///|
+/// Format as `YYYY-MM-DD HH:MM:SS` (always including seconds).
+pub fn DateTime::to_string_seconds(self : DateTime) -> String {
   self.year.to_string() +
   "-" +
   pad2(self.month) +
@@ -450,5 +508,7 @@ pub fn DateTime::to_string(self : DateTime) -> String {
   " " +
   pad2(self.hour) +
   ":" +
-  pad2(self.minute)
+  pad2(self.minute) +
+  ":" +
+  pad2(self.second)
 }

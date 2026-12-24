@@ -53,15 +53,36 @@ test "matches with dom/dow OR semantics" {
   let cron = parse("0 9 1 * MON").unwrap()
   // 2026-12-28 is a Monday, not the 1st.
   assert_true(
-    cron.matches({ year: 2026, month: 12, day: 28, hour: 9, minute: 0, }),
+    cron.matches({
+      year: 2026,
+      month: 12,
+      day: 28,
+      hour: 9,
+      minute: 0,
+      second: 0,
+    }),
   )
   // 2027-01-01 is a Friday, but it is the 1st.
   assert_true(
-    cron.matches({ year: 2027, month: 1, day: 1, hour: 9, minute: 0, }),
+    cron.matches({
+      year: 2027,
+      month: 1,
+      day: 1,
+      hour: 9,
+      minute: 0,
+      second: 0,
+    }),
   )
   // 2026-12-29 is a Tuesday and not the 1st.
   assert_false(
-    cron.matches({ year: 2026, month: 12, day: 29, hour: 9, minute: 0, }),
+    cron.matches({
+      year: 2026,
+      month: 12,
+      day: 29,
+      hour: 9,
+      minute: 0,
+      second: 0,
+    }),
   )
 }
 
@@ -69,7 +90,14 @@ test "matches with dom/dow OR semantics" {
 test "next_after same day and next day" {
   let cron = parse("30 9 * * *").unwrap()
   let a = cron
-    .next_after({ year: 2026, month: 12, day: 24, hour: 9, minute: 0, })
+    .next_after({
+      year: 2026,
+      month: 12,
+      day: 24,
+      hour: 9,
+      minute: 0,
+      second: 0,
+    })
     .unwrap()
   assert_eq(a.to_string(), "2026-12-24 09:30")
   // Strictly after: exactly at fire time rolls to tomorrow.
@@ -82,7 +110,14 @@ test "next_after weekdays only" {
   let cron = parse("0 9 * * MON-FRI").unwrap()
   // Friday 2026-12-25 10:00 -> Monday 2026-12-28 09:00.
   let next = cron
-    .next_after({ year: 2026, month: 12, day: 25, hour: 10, minute: 0, })
+    .next_after({
+      year: 2026,
+      month: 12,
+      day: 25,
+      hour: 10,
+      minute: 0,
+      second: 0,
+    })
     .unwrap()
   assert_eq(next.to_string(), "2026-12-28 09:00")
 }
@@ -91,12 +126,19 @@ test "next_after weekdays only" {
 test "next_after month and year boundaries, leap day" {
   let monthly = parse("0 0 1 * *").unwrap()
   let next = monthly
-    .next_after({ year: 2026, month: 12, day: 24, hour: 12, minute: 0, })
+    .next_after({
+      year: 2026,
+      month: 12,
+      day: 24,
+      hour: 12,
+      minute: 0,
+      second: 0,
+    })
     .unwrap()
   assert_eq(next.to_string(), "2027-01-01 00:00")
   let leap = parse("0 12 29 2 *").unwrap()
   let leap_next = leap
-    .next_after({ year: 2026, month: 3, day: 1, hour: 0, minute: 0, })
+    .next_after({ year: 2026, month: 3, day: 1, hour: 0, minute: 0, second: 0, })
     .unwrap()
   assert_eq(leap_next.to_string(), "2028-02-29 12:00")
 }
@@ -105,15 +147,98 @@ test "next_after month and year boundaries, leap day" {
 test "impossible schedule returns None and next_n works" {
   let impossible = parse("0 0 30 2 *").unwrap()
   assert_true(
-    impossible.next_after({ year: 2026, month: 1, day: 1, hour: 0, minute: 0, })
+    impossible.next_after({
+      year: 2026,
+      month: 1,
+      day: 1,
+      hour: 0,
+      minute: 0,
+      second: 0,
+    })
     is None,
   )
   let hourly = parse("@hourly").unwrap()
   let runs = hourly.next_n(
-    { year: 2026, month: 12, day: 24, hour: 23, minute: 30, },
+    { year: 2026, month: 12, day: 24, hour: 23, minute: 30, second: 0, },
     3,
   )
   assert_eq(runs.length(), 3)
   assert_eq(runs[0].to_string(), "2026-12-25 00:00")
   assert_eq(runs[2].to_string(), "2026-12-25 02:00")
+}
+
+///|
+test "six-field expressions with seconds" {
+  let cron = parse("*/20 * * * * *").unwrap()
+  assert_true(cron.has_seconds)
+  assert_eq(cron.seconds, [0, 20, 40])
+  let five = parse("* * * * *").unwrap()
+  assert_false(five.has_seconds)
+  assert_eq(five.seconds, [0])
+  assert_true(parse("60 * * * * *") is Err(_))
+  assert_true(parse("* * * * * * *") is Err(_))
+}
+
+///|
+test "next_after with seconds resolution" {
+  let cron = parse("30 0 9 * * *").unwrap()
+  let a = cron
+    .next_after({
+      year: 2026,
+      month: 12,
+      day: 24,
+      hour: 9,
+      minute: 0,
+      second: 29,
+    })
+    .unwrap()
+  assert_eq(a.to_string_seconds(), "2026-12-24 09:00:30")
+  // Strictly after rolls to the next day.
+  let b = cron.next_after(a).unwrap()
+  assert_eq(b.to_string_seconds(), "2026-12-25 09:00:30")
+  let every20 = parse("*/20 * * * * *").unwrap()
+  let runs = every20.next_n(
+    { year: 2026, month: 12, day: 24, hour: 23, minute: 59, second: 50, },
+    3,
+  )
+  assert_eq(runs[0].to_string_seconds(), "2026-12-25 00:00:00")
+  assert_eq(runs[1].to_string_seconds(), "2026-12-25 00:00:20")
+  assert_eq(runs[2].to_string_seconds(), "2026-12-25 00:00:40")
+}
+
+///|
+test "matches checks the second" {
+  let cron = parse("15 30 8 * * *").unwrap()
+  assert_true(
+    cron.matches({
+      year: 2026,
+      month: 12,
+      day: 24,
+      hour: 8,
+      minute: 30,
+      second: 15,
+    }),
+  )
+  assert_false(
+    cron.matches({
+      year: 2026,
+      month: 12,
+      day: 24,
+      hour: 8,
+      minute: 30,
+      second: 16,
+    }),
+  )
+  // A 5-field schedule fires only at second 0.
+  let five = parse("30 8 * * *").unwrap()
+  assert_false(
+    five.matches({
+      year: 2026,
+      month: 12,
+      day: 24,
+      hour: 8,
+      minute: 30,
+      second: 15,
+    }),
+  )
 }

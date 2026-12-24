@@ -10,6 +10,7 @@ fn main {
         day: 24,
         hour: 12,
         minute: 0,
+        second: 0,
       }
       println("Next 5 runs after " + start.to_string() + ":")
       for run in cron.next_n(start, 5) {
