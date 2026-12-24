@@ -512,3 +512,127 @@ pub fn DateTime::to_string_seconds(self : DateTime) -> String {
   ":" +
   pad2(self.second)
 }
+
+///|
+/// Days since 1970-01-01 for a Gregorian date
+/// (Howard Hinnant's days-from-civil algorithm).
+fn days_from_civil(year : Int32, month : Int32, day : Int32) -> Int32 {
+  let y = if month <= 2 { year - 1 } else { year }
+  let era = (if y >= 0 { y } else { y - 399 }) / 400
+  let yoe = y - era * 400
+  let mp = (month + 9) % 12
+  let doy = (153 * mp + 2) / 5 + day - 1
+  let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+  era * 146097 + doe - 719468
+}
+
+///|
+/// Inverse of `days_from_civil`: returns (year, month, day).
+fn civil_from_days(z : Int32) -> (Int32, Int32, Int32) {
+  let zz = z + 719468
+  let era = (if zz >= 0 { zz } else { zz - 146096 }) / 146097
+  let doe = zz - era * 146097
+  let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+  let y = yoe + era * 400
+  let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+  let mp = (5 * doy + 2) / 153
+  let day = doy - (153 * mp + 2) / 5 + 1
+  let month = if mp < 10 { mp + 3 } else { mp - 9 }
+  (if month <= 2 { y + 1 } else { y }, month, day)
+}
+
+///|
+/// Seconds since 1970-01-01 00:00:00 for ordering/comparison.
+pub fn DateTime::epoch_seconds(self : DateTime) -> Int64 {
+  days_from_civil(self.year, self.month, self.day).to_int64() * 86400L +
+  self.hour.to_int64() * 3600L +
+  self.minute.to_int64() * 60L +
+  self.second.to_int64()
+}
+
+///|
+/// Shift a date/time by `delta` seconds (may be negative), rolling
+/// over day, month and year boundaries correctly.
+pub fn DateTime::add_seconds(self : DateTime, delta : Int32) -> DateTime {
+  let total = self.hour * 3600 + self.minute * 60 + self.second + delta
+  let mut day_delta = total / 86400
+  let mut secs = total % 86400
+  if secs < 0 {
+    secs = secs + 86400
+    day_delta = day_delta - 1
+  }
+  let (year, month, day) = civil_from_days(
+    days_from_civil(self.year, self.month, self.day) + day_delta,
+  )
+  {
+    year,
+    month,
+    day,
+    hour: secs / 3600,
+    minute: secs % 3600 / 60,
+    second: secs % 60,
+  }
+}
+
+///|
+/// Shift a date/time by `delta` minutes (may be negative).
+pub fn DateTime::add_minutes(self : DateTime, delta : Int32) -> DateTime {
+  self.add_seconds(delta * 60)
+}
+
+///|
+/// Whether the schedule fires at `dt_utc` when the schedule itself is
+/// expressed in a fixed UTC offset (for example `480` for UTC+08:00,
+/// China Standard Time; `-300` for UTC-05:00).
+///
+/// Only fixed offsets are supported: there is no daylight-saving or
+/// named-timezone database. Callers in DST regions should pass the
+/// offset in effect for the date in question.
+pub fn Cron::matches_in_offset(
+  self : Cron,
+  dt_utc : DateTime,
+  offset_minutes : Int32,
+) -> Bool {
+  self.matches(dt_utc.add_minutes(offset_minutes))
+}
+
+///|
+/// The first fire time strictly after `dt_utc`, returned in UTC, for a
+/// schedule expressed in a fixed UTC offset (see `matches_in_offset`).
+/// For example a `0 9 * * MON-FRI` schedule at offset `480` fires at
+/// 01:00 UTC on weekdays.
+pub fn Cron::next_after_in_offset(
+  self : Cron,
+  dt_utc : DateTime,
+  offset_minutes : Int32,
+) -> DateTime? {
+  match self.next_after(dt_utc.add_minutes(offset_minutes)) {
+    Some(local_dt) => Some(local_dt.add_minutes(-offset_minutes))
+    None => None
+  }
+}
+
+///|
+/// The next `n` fire times strictly after `dt_utc`, returned in UTC,
+/// for a schedule expressed in a fixed UTC offset.
+pub fn Cron::next_n_in_offset(
+  self : Cron,
+  dt_utc : DateTime,
+  n : Int32,
+  offset_minutes : Int32,
+) -> Array[DateTime] {
+  let out : Array[DateTime] = []
+  let mut cur = dt_utc
+  let mut i = 0
+  while i < n {
+    match self.next_after_in_offset(cur, offset_minutes) {
+      Some(next) => {
+        out.push(next)
+        cur = next
+      }
+      None => return out
+    }
+    i = i + 1
+  }
+  out
+}

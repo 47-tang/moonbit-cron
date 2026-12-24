@@ -242,3 +242,62 @@ test "matches checks the second" {
     }),
   )
 }
+
+///|
+test "add_minutes rolls over boundaries" {
+  let dt : DateTime = {
+    year: 2026,
+    month: 12,
+    day: 31,
+    hour: 23,
+    minute: 30,
+    second: 0,
+  }
+  assert_eq(dt.add_minutes(60).to_string(), "2027-01-01 00:30")
+  assert_eq(dt.add_minutes(-1440).to_string(), "2026-12-30 23:30")
+  let leap : DateTime = {
+    year: 2028,
+    month: 2,
+    day: 28,
+    hour: 23,
+    minute: 0,
+    second: 0,
+  }
+  assert_eq(leap.add_minutes(120).to_string(), "2028-02-29 01:00")
+  assert_eq(dt.add_seconds(90).to_string_seconds(), "2026-12-31 23:31:30")
+  assert_eq(dt.add_seconds(-3600).to_string(), "2026-12-31 22:30")
+}
+
+///|
+test "fixed UTC offset schedules" {
+  // 09:00 in UTC+08:00 (China) is 01:00 UTC.
+  let cron = parse("0 9 * * MON-FRI").unwrap()
+  let next = cron
+    .next_after_in_offset(
+      { year: 2026, month: 12, day: 24, hour: 0, minute: 0, second: 0, },
+      480,
+    )
+    .unwrap()
+  assert_eq(next.to_string(), "2026-12-24 01:00")
+  assert_true(
+    cron.matches_in_offset(
+      { year: 2026, month: 12, day: 24, hour: 1, minute: 0, second: 0, },
+      480,
+    ),
+  )
+  assert_false(
+    cron.matches_in_offset(
+      { year: 2026, month: 12, day: 24, hour: 9, minute: 0, second: 0, },
+      480,
+    ),
+  )
+  // Negative offset: 09:00 at UTC-05:00 is 14:00 UTC, and the local
+  // date may lag the UTC date.
+  let runs = cron.next_n_in_offset(
+    { year: 2026, month: 12, day: 25, hour: 15, minute: 0, second: 0, },
+    2,
+    -300,
+  )
+  assert_eq(runs[0].to_string(), "2026-12-28 14:00")
+  assert_eq(runs[1].to_string(), "2026-12-29 14:00")
+}
