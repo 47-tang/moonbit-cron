@@ -391,3 +391,104 @@ test "conflict detection between schedules" {
   assert_eq(hits.length(), 3)
   assert_eq(hits[2].to_string(), "2026-12-28 09:00")
 }
+
+///|
+test "L last day of month" {
+  let cron = parse("0 9 L * *").unwrap()
+  let runs = cron.next_n(
+    { year: 2026, month: 12, day: 1, hour: 0, minute: 0, second: 0, },
+    3,
+  )
+  assert_eq(runs[0].to_string(), "2026-12-31 09:00")
+  assert_eq(runs[1].to_string(), "2027-01-31 09:00")
+  assert_eq(runs[2].to_string(), "2027-02-28 09:00")
+  // L-1 is the day before the last day; leap February included.
+  let offset = parse("0 9 L-1 2 *").unwrap()
+  let leap = offset
+    .next_after({ year: 2027, month: 3, day: 1, hour: 0, minute: 0, second: 0, })
+    .unwrap()
+  assert_eq(leap.to_string(), "2028-02-28 09:00")
+  assert_eq(cron.describe(), "On the last day of the month at 09:00")
+  assert_eq(cron.describe_zh(), "每月最后一天 09:00")
+}
+
+///|
+test "LW last weekday and nW nearest weekday" {
+  // 2027-01-31 is a Sunday, so LW fires Friday 2027-01-29.
+  let lw = parse("0 9 LW * *").unwrap()
+  let next = lw
+    .next_after({ year: 2027, month: 1, day: 1, hour: 0, minute: 0, second: 0, })
+    .unwrap()
+  assert_eq(next.to_string(), "2027-01-29 09:00")
+  // 2026-08-15 is a Saturday -> Friday 14th; 2026-11-15 is a
+  // Sunday -> Monday 16th.
+  let w = parse("0 9 15W * *").unwrap()
+  let aug = w
+    .next_after({ year: 2026, month: 8, day: 1, hour: 0, minute: 0, second: 0, })
+    .unwrap()
+  assert_eq(aug.to_string(), "2026-08-14 09:00")
+  let nov = w
+    .next_after({
+      year: 2026,
+      month: 11,
+      day: 1,
+      hour: 0,
+      minute: 0,
+      second: 0,
+    })
+    .unwrap()
+  assert_eq(nov.to_string(), "2026-11-16 09:00")
+  // 2026-08-01 is a Saturday: 1W must not cross into July, so it
+  // fires Monday 2026-08-03.
+  let first = parse("0 9 1W 8 *").unwrap()
+  let aug_first = first
+    .next_after({ year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0, })
+    .unwrap()
+  assert_eq(aug_first.to_string(), "2026-08-03 09:00")
+}
+
+///|
+test "nth and last weekday of month (# and dL)" {
+  // First Monday of January 2027 is Jan 4.
+  let first_mon = parse("0 9 * * MON#1").unwrap()
+  let next = first_mon
+    .next_after({ year: 2027, month: 1, day: 1, hour: 0, minute: 0, second: 0, })
+    .unwrap()
+  assert_eq(next.to_string(), "2027-01-04 09:00")
+  assert_eq(first_mon.describe(), "On the first Monday of the month at 09:00")
+  assert_eq(first_mon.describe_zh(), "每月第1个周一 09:00")
+  // Last Friday of December 2026 is Dec 25.
+  let last_fri = parse("0 9 * * FRIL").unwrap()
+  let dec = last_fri
+    .next_after({
+      year: 2026,
+      month: 12,
+      day: 1,
+      hour: 0,
+      minute: 0,
+      second: 0,
+    })
+    .unwrap()
+  assert_eq(dec.to_string(), "2026-12-25 09:00")
+  // Months without a fifth Friday are skipped.
+  let fifth_fri = parse("0 9 * * 5#5").unwrap()
+  let runs = fifth_fri.next_n(
+    { year: 2027, month: 1, day: 1, hour: 0, minute: 0, second: 0, },
+    2,
+  )
+  assert_eq(runs[0].to_string(), "2027-01-29 09:00")
+  assert_eq(runs[1].to_string(), "2027-04-30 09:00")
+  // Bare L in day-of-week means Saturday (Quartz).
+  assert_eq(parse("0 9 * * L").unwrap().days_of_week, [6])
+}
+
+///|
+test "invalid L/W/# expressions are rejected" {
+  assert_true(parse("0 9 L-31 * *") is Err(_))
+  assert_true(parse("0 9 0W * *") is Err(_))
+  assert_true(parse("0 9 32W * *") is Err(_))
+  assert_true(parse("0 9 * * MON#0") is Err(_))
+  assert_true(parse("0 9 * * MON#6") is Err(_))
+  assert_true(parse("0 9 * * 8#1") is Err(_))
+  assert_true(parse("0 9 * * FOO#1") is Err(_))
+}

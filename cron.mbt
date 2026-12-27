@@ -29,6 +29,15 @@ pub(all) struct Cron {
   dom_restricted : Bool
   dow_restricted : Bool
   source : String
+  // Quartz-style day-of-month specials: `L` / `L-3` (offset from the
+  // last day, -1 = absent), `LW` (last weekday of the month) and
+  // `15W` (nearest weekday to the 15th).
+  dom_last_offset : Int32
+  dom_last_weekday : Bool
+  dom_nearest_weekday : Array[Int32]
+  // Quartz-style day-of-week specials as (weekday, n) pairs: `MON#1`
+  // is (1, 1), `FRIL` (last Friday) is (5, -1).
+  dow_nth : Array[(Int32, Int32)]
 }
 
 ///|
@@ -273,6 +282,197 @@ fn expand_alias(expr : String) -> String {
 }
 
 ///|
+fn starts_with(s : String, prefix : String) -> Bool {
+  let a = s.to_array()
+  let b = prefix.to_array()
+  if a.length() < b.length() {
+    return false
+  }
+  let mut i = 0
+  while i < b.length() {
+    if a[i] != b[i] {
+      return false
+    }
+    i = i + 1
+  }
+  true
+}
+
+///|
+fn ends_with(s : String, suffix : String) -> Bool {
+  let a = s.to_array()
+  let b = suffix.to_array()
+  if a.length() < b.length() {
+    return false
+  }
+  let mut i = 0
+  while i < b.length() {
+    if a[a.length() - b.length() + i] != b[i] {
+      return false
+    }
+    i = i + 1
+  }
+  true
+}
+
+///|
+fn strip_prefix(s : String, n : Int32) -> String {
+  let chars = s.to_array()
+  let out : Array[Char] = []
+  let mut i = n
+  while i < chars.length() {
+    out.push(chars[i])
+    i = i + 1
+  }
+  String::from_array(out)
+}
+
+///|
+fn strip_suffix(s : String, n : Int32) -> String {
+  let chars = s.to_array()
+  let out : Array[Char] = []
+  let mut i = 0
+  while i < chars.length() - n {
+    out.push(chars[i])
+    i = i + 1
+  }
+  String::from_array(out)
+}
+
+///|
+/// Split the day-of-month field into plain values plus Quartz-style
+/// specials (`L`, `L-3`, `LW`, `15W`). Returns
+/// (values, last_offset, last_weekday, nearest_weekday_days).
+fn parse_dom_field(
+  field : String,
+) -> Result[(Array[Int32], Int32, Bool, Array[Int32]), String] {
+  let plain : Array[String] = []
+  let mut last_offset = -1
+  let mut last_weekday = false
+  let nearest : Array[Int32] = []
+  for raw in split_char(field, ',') {
+    let item = upper(raw)
+    if item == "L" {
+      last_offset = 0
+    } else if item == "LW" {
+      last_weekday = true
+    } else if starts_with(item, "L-") {
+      match parse_number(strip_prefix(item, 2), -1) {
+        Ok(v) => {
+          if v < 0 || v > 30 {
+            return Err("day-of-month: L offset out of range 0-30: " + raw)
+          }
+          last_offset = v
+        }
+        Err(e) => return Err("day-of-month: " + e)
+      }
+    } else if ends_with(item, "W") && item.length() > 1 {
+      match parse_number(strip_suffix(item, 1), -1) {
+        Ok(v) => {
+          if v < 1 || v > 31 {
+            return Err("day-of-month: W day out of range 1-31: " + raw)
+          }
+          if !contains(nearest, v) {
+            nearest.push(v)
+          }
+        }
+        Err(e) => return Err("day-of-month: " + e)
+      }
+    } else {
+      plain.push(raw)
+    }
+  }
+  let values = if plain.length() == 0 {
+    []
+  } else {
+    match parse_field(join_items(plain), 1, 31, -1) {
+      Ok(v) => v
+      Err(e) => return Err("day-of-month: " + e)
+    }
+  }
+  nearest.sort()
+  Ok((values, last_offset, last_weekday, nearest))
+}
+
+///|
+fn join_items(items : Array[String]) -> String {
+  let mut out = ""
+  let mut first = true
+  for item in items {
+    if first {
+      out = item
+      first = false
+    } else {
+      out = out + "," + item
+    }
+  }
+  out
+}
+
+///|
+/// Split the day-of-week field into plain values (0-6, Sunday = 0)
+/// plus Quartz-style specials (`MON#1`, `5#3`, `FRIL`, `5L`).
+fn parse_dow_field(
+  field : String,
+) -> Result[(Array[Int32], Array[(Int32, Int32)]), String] {
+  let plain : Array[String] = []
+  let nth : Array[(Int32, Int32)] = []
+  for raw in split_char(field, ',') {
+    let item = upper(raw)
+    let hash_parts = split_char(item, '#')
+    if hash_parts.length() == 2 {
+      let dow = match parse_number(hash_parts[0], 1) {
+        Ok(v) => v
+        Err(e) => return Err("day-of-week: " + e)
+      }
+      let n = match parse_number(hash_parts[1], -1) {
+        Ok(v) => v
+        Err(e) => return Err("day-of-week: " + e)
+      }
+      if dow < 0 || dow > 7 {
+        return Err("day-of-week: value out of range 0-7: " + raw)
+      }
+      if n < 1 || n > 5 {
+        return Err("day-of-week: # occurrence out of range 1-5: " + raw)
+      }
+      nth.push((if dow == 7 { 0 } else { dow }, n))
+    } else if hash_parts.length() > 2 {
+      return Err("day-of-week: invalid # expression: " + raw)
+    } else if ends_with(item, "L") && item.length() > 1 {
+      match parse_number(strip_suffix(item, 1), 1) {
+        Ok(v) => {
+          if v < 0 || v > 7 {
+            return Err("day-of-week: value out of range 0-7: " + raw)
+          }
+          nth.push((if v == 7 { 0 } else { v }, -1))
+        }
+        Err(e) => return Err("day-of-week: " + e)
+      }
+    } else if item == "L" {
+      // Quartz: bare L in day-of-week means Saturday.
+      plain.push("6")
+    } else {
+      plain.push(raw)
+    }
+  }
+  let values : Array[Int32] = []
+  if plain.length() > 0 {
+    let raw_values = match parse_field(join_items(plain), 0, 7, 1) {
+      Ok(v) => v
+      Err(e) => return Err("day-of-week: " + e)
+    }
+    for d in raw_values {
+      let normalized = if d == 7 { 0 } else { d }
+      if !contains(values, normalized) {
+        values.push(normalized)
+      }
+    }
+    values.sort()
+  }
+  Ok((values, nth))
+}
+
+///|
 /// Parse a 5-field or 6-field (with seconds) cron expression, or an
 /// alias such as `@daily`.
 ///
@@ -313,27 +513,20 @@ pub fn parse(expr : String) -> Result[Cron, String] {
     Ok(v) => v
     Err(e) => return Err("hour: " + e)
   }
-  let dom = match parse_field(fields[base + 2], 1, 31, -1) {
+  let (dom, dom_last_offset, dom_last_weekday, dom_nearest_weekday) = match
+    parse_dom_field(fields[base + 2]) {
     Ok(v) => v
-    Err(e) => return Err("day-of-month: " + e)
+    Err(e) => return Err(e)
   }
   let months = match parse_field(fields[base + 3], 1, 12, 0) {
     Ok(v) => v
     Err(e) => return Err("month: " + e)
   }
   // Day-of-week accepts 0-7, where both 0 and 7 mean Sunday.
-  let dow_raw = match parse_field(fields[base + 4], 0, 7, 1) {
+  let (dow, dow_nth) = match parse_dow_field(fields[base + 4]) {
     Ok(v) => v
-    Err(e) => return Err("day-of-week: " + e)
+    Err(e) => return Err(e)
   }
-  let dow : Array[Int32] = []
-  for d in dow_raw {
-    let normalized = if d == 7 { 0 } else { d }
-    if !contains(dow, normalized) {
-      dow.push(normalized)
-    }
-  }
-  dow.sort()
   Ok({
     seconds,
     has_seconds,
@@ -345,7 +538,124 @@ pub fn parse(expr : String) -> Result[Cron, String] {
     dom_restricted: fields[base + 2] != "*" && fields[base + 2] != "?",
     dow_restricted: fields[base + 4] != "*" && fields[base + 4] != "?",
     source: expr,
+    dom_last_offset,
+    dom_last_weekday,
+    dom_nearest_weekday,
+    dow_nth,
   })
+}
+
+///|
+/// The day-of-month that `nW` resolves to in the given month: the
+/// nearest weekday (Mon-Fri) to day `n`, never crossing into a
+/// neighbouring month (Quartz semantics).
+fn nearest_weekday_day(year : Int32, month : Int32, n : Int32) -> Int32 {
+  let dim = days_in_month(year, month)
+  let day = if n > dim { dim } else { n }
+  let wd = weekday(year, month, day)
+  if wd == 6 {
+    // Saturday: Friday before, unless that leaves the month (day 1),
+    // in which case Monday the 3rd.
+    if day == 1 {
+      3
+    } else {
+      day - 1
+    }
+  } else if wd == 0 {
+    // Sunday: Monday after, unless that leaves the month.
+    if day == dim {
+      day - 2
+    } else {
+      day + 1
+    }
+  } else {
+    day
+  }
+}
+
+///|
+/// The last weekday (Mon-Fri) of the given month (`LW`).
+fn last_weekday_day(year : Int32, month : Int32) -> Int32 {
+  let dim = days_in_month(year, month)
+  let wd = weekday(year, month, dim)
+  if wd == 6 {
+    dim - 1
+  } else if wd == 0 {
+    dim - 2
+  } else {
+    dim
+  }
+}
+
+///|
+fn Cron::dom_matches(
+  self : Cron,
+  year : Int32,
+  month : Int32,
+  day : Int32,
+) -> Bool {
+  if contains(self.days_of_month, day) {
+    return true
+  }
+  let dim = days_in_month(year, month)
+  if self.dom_last_offset >= 0 && day == dim - self.dom_last_offset {
+    return true
+  }
+  if self.dom_last_weekday && day == last_weekday_day(year, month) {
+    return true
+  }
+  for n in self.dom_nearest_weekday {
+    if day == nearest_weekday_day(year, month, n) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn Cron::dow_matches(
+  self : Cron,
+  year : Int32,
+  month : Int32,
+  day : Int32,
+) -> Bool {
+  let wd = weekday(year, month, day)
+  if contains(self.days_of_week, wd) {
+    return true
+  }
+  for (d, n) in self.dow_nth {
+    if d == wd {
+      if n == -1 {
+        // Last such weekday of the month.
+        if day + 7 > days_in_month(year, month) {
+          return true
+        }
+      } else if (day - 1) / 7 + 1 == n {
+        return true
+      }
+    }
+  }
+  false
+}
+
+///|
+/// Whether the calendar day matches, applying the standard cron
+/// dom/dow OR rule when both fields are restricted.
+fn Cron::day_matches(
+  self : Cron,
+  year : Int32,
+  month : Int32,
+  day : Int32,
+) -> Bool {
+  if self.dom_restricted && self.dow_restricted {
+    self.dom_matches(year, month, day) || self.dow_matches(year, month, day)
+  } else if self.dom_restricted {
+    self.dom_matches(year, month, day)
+  } else if self.dow_restricted {
+    self.dow_matches(year, month, day)
+  } else {
+    true
+  }
 }
 
 ///|
@@ -365,17 +675,7 @@ pub fn Cron::matches(self : Cron, dt : DateTime) -> Bool {
   if !contains(self.months, dt.month) {
     return false
   }
-  let dom_ok = contains(self.days_of_month, dt.day)
-  let dow_ok = contains(self.days_of_week, weekday(dt.year, dt.month, dt.day))
-  if self.dom_restricted && self.dow_restricted {
-    dom_ok || dow_ok
-  } else if self.dom_restricted {
-    dom_ok
-  } else if self.dow_restricted {
-    dow_ok
-  } else {
-    true
-  }
+  self.day_matches(dt.year, dt.month, dt.day)
 }
 
 ///|
@@ -413,20 +713,7 @@ pub fn Cron::next_after(self : Cron, dt : DateTime) -> DateTime? {
   let mut days_left = 366 * 5
   while days_left >= 0 {
     if contains(self.months, cur.month) {
-      let dom_ok = contains(self.days_of_month, cur.day)
-      let dow_ok = contains(
-        self.days_of_week,
-        weekday(cur.year, cur.month, cur.day),
-      )
-      let day_ok = if self.dom_restricted && self.dow_restricted {
-        dom_ok || dow_ok
-      } else if self.dom_restricted {
-        dom_ok
-      } else if self.dow_restricted {
-        dow_ok
-      } else {
-        true
-      }
+      let day_ok = self.day_matches(cur.year, cur.month, cur.day)
       if day_ok {
         for h in self.hours {
           if h >= cur.hour {
@@ -766,6 +1053,107 @@ fn Cron::day_unrestricted(self : Cron) -> Bool {
 }
 
 ///|
+fn Cron::has_day_specials(self : Cron) -> Bool {
+  self.dom_last_offset >= 0 ||
+  self.dom_last_weekday ||
+  self.dom_nearest_weekday.length() > 0 ||
+  self.dow_nth.length() > 0
+}
+
+///|
+fn Cron::both_day_fields_restricted(self : Cron) -> Bool {
+  self.dom_restricted && self.dow_restricted
+}
+
+///|
+fn ordinal(n : Int32) -> String {
+  match n {
+    1 => "first"
+    2 => "second"
+    3 => "third"
+    4 => "fourth"
+    5 => "fifth"
+    _ => n.to_string() + "th"
+  }
+}
+
+///|
+/// English phrase for schedules using only L/W/# day specials
+/// (plus any plain day values in the same field).
+fn Cron::day_special_phrase(self : Cron) -> String {
+  let parts : Array[String] = []
+  if self.dom_restricted {
+    for d in self.days_of_month {
+      parts.push("day " + d.to_string() + " of the month")
+    }
+  }
+  if self.dom_last_offset == 0 {
+    parts.push("the last day of the month")
+  } else if self.dom_last_offset > 0 {
+    parts.push(
+      self.dom_last_offset.to_string() +
+      " day(s) before the last day of the month",
+    )
+  }
+  if self.dom_last_weekday {
+    parts.push("the last weekday of the month")
+  }
+  for n in self.dom_nearest_weekday {
+    parts.push("the weekday nearest day " + n.to_string() + " of the month")
+  }
+  if self.dow_restricted {
+    for d in self.days_of_week {
+      parts.push("every " + weekday_name(d))
+    }
+  }
+  for (d, n) in self.dow_nth {
+    if n == -1 {
+      parts.push("the last " + weekday_name(d) + " of the month")
+    } else {
+      parts.push("the " + ordinal(n) + " " + weekday_name(d) + " of the month")
+    }
+  }
+  "On " + join_and(parts)
+}
+
+///|
+/// Chinese phrase for schedules using only L/W/# day specials.
+fn Cron::day_special_phrase_zh(self : Cron) -> String {
+  let parts : Array[String] = []
+  if self.dom_restricted {
+    for d in self.days_of_month {
+      parts.push("每月" + d.to_string() + "日")
+    }
+  }
+  if self.dom_last_offset == 0 {
+    parts.push("每月最后一天")
+  } else if self.dom_last_offset > 0 {
+    parts.push(
+      "每月倒数第" + (self.dom_last_offset + 1).to_string() + "天",
+    )
+  }
+  if self.dom_last_weekday {
+    parts.push("每月最后一个工作日")
+  }
+  for n in self.dom_nearest_weekday {
+    parts.push("每月" + n.to_string() + "日最近的工作日")
+  }
+  if self.dow_restricted {
+    for d in self.days_of_week {
+      parts.push("每" + weekday_name_zh(d))
+    }
+  }
+  for (d, n) in self.dow_nth {
+    if n == -1 {
+      parts.push("每月最后一个" + weekday_name_zh(d))
+    } else {
+      parts.push("每月第" + n.to_string() + "个" + weekday_name_zh(d))
+    }
+  }
+  join_strs(parts, "、")
+}
+
+///|
 /// A human-readable English description of the schedule, for example
 /// `"Every weekday at 09:00"` for `0 9 * * MON-FRI` and
 /// `"Every 15 minutes"` for `*/15 * * * *`.
@@ -826,6 +1214,8 @@ pub fn Cron::describe(self : Cron) -> String {
     let mut phrase = ""
     if self.day_unrestricted() {
       phrase = "Every day"
+    } else if self.has_day_specials() && !self.both_day_fields_restricted() {
+      phrase = self.day_special_phrase()
     } else if self.dow_restricted && !self.dom_restricted {
       if same_values(self.days_of_week, [1, 2, 3, 4, 5]) {
         phrase = "Every weekday"
@@ -987,6 +1377,8 @@ pub fn Cron::describe_zh(self : Cron) -> String {
     let mut phrase = ""
     if self.day_unrestricted() {
       phrase = "每天"
+    } else if self.has_day_specials() && !self.both_day_fields_restricted() {
+      phrase = self.day_special_phrase_zh()
     } else if self.dow_restricted && !self.dom_restricted {
       if same_values(self.days_of_week, [1, 2, 3, 4, 5]) {
         phrase = "工作日"
