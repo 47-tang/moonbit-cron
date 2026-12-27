@@ -1,5 +1,6 @@
 # moonbit-cron
 
+[![CI](https://github.com/47-tang/moonbit-cron/actions/workflows/ci.yml/badge.svg)](https://github.com/47-tang/moonbit-cron/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![MoonBit](https://img.shields.io/badge/MoonBit-moonc%20%3E%3D%201.0.0--rc3-orange.svg)](https://www.moonbitlang.com)
 
@@ -212,11 +213,10 @@ deterministic seeded fuzz suite (44,000 random expressions).
 
 ## Continuous integration
 
-A GitHub Actions workflow covering check, build, test and the
-demo is prepared in `.github/workflows/ci.yml` on the
-`ci-pending` branch; pushing it to `main` is pending a one-time
-`workflow` scope authorization on the maintainer's GitHub token,
-so no CI badge is shown yet.
+GitHub Actions runs on every push to `main` and on pull
+requests (`.github/workflows/ci.yml`): it installs the MoonBit
+toolchain, then runs `moon check`, `moon build`, `moon test`
+and the demo (`moon run cmd/main`).
 
 ## License
 
