@@ -36,4 +36,37 @@ fn main {
     }
     Err(e) => println("parse error: " + e)
   }
+  // Quartz-style specials, reverse lookup, canonical form, jitter.
+  let payday = @moonbit-cron.parse("0 9 L * *").unwrap()
+  println("0 9 L * * -> " + payday.describe() + " / " + payday.describe_zh())
+  let first_monday = @moonbit-cron.parse("0 9 * * MON#1").unwrap()
+  println("0 9 * * MON#1 -> " + first_monday.describe_zh())
+  let start : @moonbit-cron.DateTime = {
+    year: 2026,
+    month: 12,
+    day: 24,
+    hour: 12,
+    minute: 0,
+    second: 0,
+  }
+  match payday.next_after(start) {
+    Some(next) => println("Next payday run: " + next.to_string())
+    None => println("No upcoming payday run")
+  }
+  match payday.prev_before(start) {
+    Some(prev) => println("Previous payday run: " + prev.to_string())
+    None => println("No previous payday run")
+  }
+  println(
+    "Canonical form of 0 9 * * MON-FRI: " +
+    @moonbit-cron.parse("0 9 * * MON-FRI").unwrap().to_expression(),
+  )
+  match payday.next_after_jittered(start, "host-a", 300) {
+    Some(jittered) =>
+      println(
+        "Jittered next run (seed host-a, up to 5m): " +
+        jittered.to_string_seconds(),
+      )
+    None => println("No jittered run")
+  }
 }

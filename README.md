@@ -33,6 +33,17 @@ month lengths, leap years, and the standard day-of-month / day-of-week
   (`"工作日 09:00"`)
 - Conflict detection: `first_conflict`, `conflicts_with` and
   `conflicts_between` find times at which two schedules fire together
+- Quartz-style day specials: `L` (last day of month), `L-3`, `LW`
+  (last weekday), `15W` (nearest weekday to the 15th), `MON#1`
+  (first Monday), `FRIL` (last Friday)
+- Reverse lookup: `prev_before` / `prev_n` find previous fire
+  times ("when did this job last run?"), and `count_between`
+  counts fires in a window
+- Canonical form: `to_expression()` normalizes aliases and names
+  (`@daily` -> `0 0 * * *`), and `is_equivalent` compares two
+  schedules by canonical form
+- Deterministic jitter: `next_after_jittered(dt, seed, seconds)`
+  spreads start times across a fleet without coordination
 
 ## Usage
 
@@ -59,6 +70,25 @@ let next_utc = cron.next_after_in_offset(start, 480)
 // Do two schedules ever collide?
 let daily = @moonbit-cron.parse("0 9 * * *").unwrap()
 let collides = cron.conflicts_with(daily, start, 7) // true
+
+// Quartz-style specials: last day of the month, first Monday.
+let payday = @moonbit-cron.parse("0 9 L * *").unwrap()
+println(payday.describe_zh()) // 每月最后一天 09:00
+let standup = @moonbit-cron.parse("0 9 * * MON#1").unwrap()
+
+// When did it last run? Canonical form and equivalence.
+let last = cron.prev_before(start)
+println(cron.to_expression()) // 0 9 * * 1-5
+let same = cron.is_equivalent(@moonbit-cron.parse("0 9 * * 1-5").unwrap())
+
+// Spread a fleet's start times over 5 minutes, deterministically.
+let jittered = cron.next_after_jittered(start, "host-a", 300)
+```
+
+## Install
+
+```sh
+moon add 47-tang/moonbit-cron
 ```
 
 ## Semantics
