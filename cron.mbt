@@ -1628,3 +1628,165 @@ pub fn Cron::conflicts_between(
   }
   out
 }
+
+///|
+fn field_to_string(
+  xs : Array[Int32],
+  min_v : Int32,
+  max_v : Int32,
+  restricted : Bool,
+) -> String {
+  if !restricted {
+    return "*"
+  }
+  if is_full(xs, min_v, max_v) {
+    return "*"
+  }
+  match step_of(xs, min_v, max_v) {
+    Some(step) => return "*/" + step.to_string()
+    None => ()
+  }
+  // Contiguous range of 3+ collapses to lo-hi.
+  if xs.length() >= 3 {
+    let mut contiguous = true
+    let mut i = 1
+    while i < xs.length() {
+      if xs[i] != xs[i - 1] + 1 {
+        contiguous = false
+      }
+      i = i + 1
+    }
+    if contiguous {
+      return xs[0].to_string() + "-" + xs[xs.length() - 1].to_string()
+    }
+  }
+  let parts : Array[String] = []
+  for x in xs {
+    parts.push(x.to_string())
+  }
+  join_strs(parts, ",")
+}
+
+///|
+/// The schedule written back as a canonical cron expression:
+/// aliases, names and redundant forms are normalized (`@daily`
+/// becomes `0 0 * * *`, `0 9 * * MON-FRI` becomes `0 9 * * 1-5`,
+/// `*/15` stays `*/15`). Parsing the result yields an equivalent
+/// schedule, so it is safe for storage, diffing and deduplication.
+pub fn Cron::to_expression(self : Cron) -> String {
+  let dom_parts : Array[String] = []
+  if self.dom_restricted {
+    if self.days_of_month.length() > 0 {
+      dom_parts.push(field_to_string(self.days_of_month, 1, 31, true))
+    }
+    if self.dom_last_offset == 0 {
+      dom_parts.push("L")
+    } else if self.dom_last_offset > 0 {
+      dom_parts.push("L-" + self.dom_last_offset.to_string())
+    }
+    if self.dom_last_weekday {
+      dom_parts.push("LW")
+    }
+    for n in self.dom_nearest_weekday {
+      dom_parts.push(n.to_string() + "W")
+    }
+  }
+  let dom = if dom_parts.length() == 0 {
+    "*"
+  } else {
+    join_strs(dom_parts, ",")
+  }
+  let dow_parts : Array[String] = []
+  if self.dow_restricted {
+    if self.days_of_week.length() > 0 {
+      dow_parts.push(field_to_string(self.days_of_week, 0, 6, true))
+    }
+    for (d, n) in self.dow_nth {
+      if n == -1 {
+        dow_parts.push(d.to_string() + "L")
+      } else {
+        dow_parts.push(d.to_string() + "#" + n.to_string())
+      }
+    }
+  }
+  let dow = if dow_parts.length() == 0 {
+    "*"
+  } else {
+    join_strs(dow_parts, ",")
+  }
+  let fields : Array[String] = []
+  if self.has_seconds {
+    fields.push(field_to_string(self.seconds, 0, 59, true))
+  }
+  fields.push(field_to_string(self.minutes, 0, 59, true))
+  fields.push(field_to_string(self.hours, 0, 23, true))
+  fields.push(dom)
+  fields.push(field_to_string(self.months, 1, 12, true))
+  fields.push(dow)
+  join_strs(fields, " ")
+}
+
+///|
+/// Whether two schedules fire at exactly the same times, decided by
+/// comparing their canonical forms. This recognizes aliases, names
+/// and equivalent spellings (`0 9 * * MON-FRI` vs `0 9 * * 1-5`,
+/// `@daily` vs `0 0 * * *`, Sunday as 0 or 7); it does not attempt
+/// deeper semantic proofs (for example `0 0 29 2 *` vs a list of
+/// leap years), which return `false`.
+pub fn Cron::is_equivalent(self : Cron, other : Cron) -> Bool {
+  // A 5-field schedule and its 6-field twin with second 0 are the
+  // same schedule; normalize that one difference away.
+  let a = if self.has_seconds &&
+    self.seconds.length() == 1 &&
+    self.seconds[0] == 0 {
+    { ..self, has_seconds: false, }
+  } else {
+    self
+  }
+  let b = if other.has_seconds &&
+    other.seconds.length() == 1 &&
+    other.seconds[0] == 0 {
+    { ..other, has_seconds: false, }
+  } else {
+    other
+  }
+  a.to_expression() == b.to_expression()
+}
+
+///|
+/// Deterministic pseudo-random offset in `[0, max_seconds]` derived
+/// from `seed` (FNV-1a hash). The same seed always yields the same
+/// offset, so a fleet of machines can spread a job's start times
+/// without coordination: seed with the hostname or job id.
+pub fn jitter_offset(seed : String, max_seconds : Int32) -> Int32 {
+  if max_seconds <= 0 {
+    return 0
+  }
+  let mut hash : Int64 = 1469598103934665603L
+  for c in seed.to_array() {
+    hash = (hash ^ c.to_int().to_int64()) * 1099511628211L
+  }
+  let v = hash % (max_seconds.to_int64() + 1L)
+  (if v < 0L { -v } else { v }).to_int()
+}
+
+///|
+/// The next fire time after `dt`, delayed by a deterministic jitter
+/// of up to `max_jitter_seconds` derived from `seed`. Use this to
+/// avoid thundering herds when many instances share one schedule:
+/// every instance still runs once per period, but starts are spread
+/// across the jitter window. Note the delayed time may fall into
+/// the next period for very dense schedules; keep the jitter window
+/// well below the schedule period.
+pub fn Cron::next_after_jittered(
+  self : Cron,
+  dt : DateTime,
+  seed : String,
+  max_jitter_seconds : Int32,
+) -> DateTime? {
+  match self.next_after(dt) {
+    Some(next) =>
+      Some(next.add_seconds(jitter_offset(seed, max_jitter_seconds)))
+    None => None
+  }
+}

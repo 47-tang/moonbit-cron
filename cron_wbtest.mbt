@@ -623,3 +623,95 @@ test "prev_n and count_between" {
     "2026-12-25 00:00:00",
   )
 }
+
+///|
+test "canonical expression output" {
+  assert_eq(parse("@daily").unwrap().to_expression(), "0 0 * * *")
+  assert_eq(parse("0 9 * * MON-FRI").unwrap().to_expression(), "0 9 * * 1-5")
+  assert_eq(
+    parse("*/15 9-17 * * *").unwrap().to_expression(),
+    "*/15 9-17 * * *",
+  )
+  assert_eq(parse("0 0 * * 7").unwrap().to_expression(), "0 0 * * 0")
+  assert_eq(parse("30 0 9 L * *").unwrap().to_expression(), "30 0 9 L * *")
+  assert_eq(parse("0 9 * * MON#1").unwrap().to_expression(), "0 9 * * 1#1")
+  assert_eq(parse("0 9 15W * FRIL").unwrap().to_expression(), "0 9 15W * 5L")
+  assert_eq(
+    parse("0,30 8 1,15 JAN,MAR *").unwrap().to_expression(),
+    "*/30 8 1,15 1,3 *",
+  )
+  // Round trip: parsing the canonical form is equivalent.
+  let exprs = [
+    "0 9 * * MON-FRI", "*/20 * * * * *", "0 9 L-2 * *", "0 9 * * 5#5",
+  ]
+  for expr in exprs {
+    let cron = parse(expr).unwrap()
+    let again = parse(cron.to_expression()).unwrap()
+    assert_true(cron.is_equivalent(again))
+  }
+}
+
+///|
+test "schedule equivalence" {
+  assert_true(
+    parse("0 9 * * MON-FRI")
+    .unwrap()
+    .is_equivalent(parse("0 9 * * 1-5").unwrap()),
+  )
+  assert_true(
+    parse("@daily").unwrap().is_equivalent(parse("0 0 * * *").unwrap()),
+  )
+  assert_true(
+    parse("0 0 * * 7").unwrap().is_equivalent(parse("0 0 * * SUN").unwrap()),
+  )
+  // 5-field vs 6-field with second 0.
+  assert_true(
+    parse("0 9 * * *").unwrap().is_equivalent(parse("0 0 9 * * *").unwrap()),
+  )
+  assert_false(
+    parse("0 9 * * *").unwrap().is_equivalent(parse("0 10 * * *").unwrap()),
+  )
+  assert_false(
+    parse("0 9 * * MON#1")
+    .unwrap()
+    .is_equivalent(parse("0 9 * * MON#2").unwrap()),
+  )
+}
+
+///|
+test "deterministic jitter spreads start times" {
+  // Same seed, same offset; offset always inside the window.
+  assert_eq(jitter_offset("host-a", 300), jitter_offset("host-a", 300))
+  let seeds = ["host-a", "host-b", "host-c", "job-1", "job-2", "worker-7"]
+  let offsets : Array[Int32] = []
+  for seed in seeds {
+    let offset = jitter_offset(seed, 300)
+    assert_true(offset >= 0 && offset <= 300)
+    offsets.push(offset)
+  }
+  // Different seeds spread out (not all identical).
+  let mut distinct = 0
+  for offset in offsets {
+    if offset != offsets[0] {
+      distinct = distinct + 1
+    }
+  }
+  assert_true(distinct > 0)
+  assert_eq(jitter_offset("host-a", 0), 0)
+  // Jittered next run is the plain next run plus the offset.
+  let cron = parse("0 9 * * *").unwrap()
+  let start : DateTime = {
+    year: 2026,
+    month: 12,
+    day: 24,
+    hour: 0,
+    minute: 0,
+    second: 0,
+  }
+  let plain = cron.next_after(start).unwrap()
+  let jittered = cron.next_after_jittered(start, "host-a", 300).unwrap()
+  assert_eq(
+    jittered.epoch_seconds() - plain.epoch_seconds(),
+    jitter_offset("host-a", 300).to_int64(),
+  )
+}
