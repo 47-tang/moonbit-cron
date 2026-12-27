@@ -756,6 +756,107 @@ pub fn Cron::next_n(self : Cron, dt : DateTime, n : Int32) -> Array[DateTime] {
 }
 
 ///|
+fn prev_day(dt : DateTime) -> DateTime {
+  if dt.day > 1 {
+    { ..dt, day: dt.day - 1, hour: 23, minute: 59, second: 59, }
+  } else if dt.month > 1 {
+    let month = dt.month - 1
+    {
+      year: dt.year,
+      month,
+      day: days_in_month(dt.year, month),
+      hour: 23,
+      minute: 59,
+      second: 59,
+    }
+  } else {
+    { year: dt.year - 1, month: 12, day: 31, hour: 23, minute: 59, second: 59, }
+  }
+}
+
+///|
+/// The last fire time strictly before `dt`, searching back up to
+/// ~5 years. Returns `None` for impossible schedules. The mirror
+/// image of `next_after`, useful for "when did this job last run?"
+/// and for catching up missed runs after downtime.
+pub fn Cron::prev_before(self : Cron, dt : DateTime) -> DateTime? {
+  // Start at the previous second.
+  let mut cur : DateTime = if dt.second > 0 {
+    { ..dt, second: dt.second - 1, }
+  } else if dt.minute > 0 {
+    { ..dt, minute: dt.minute - 1, second: 59, }
+  } else if dt.hour > 0 {
+    { ..dt, hour: dt.hour - 1, minute: 59, second: 59, }
+  } else {
+    prev_day(dt)
+  }
+  let mut days_left = 366 * 5
+  while days_left >= 0 {
+    if contains(self.months, cur.month) &&
+      self.day_matches(cur.year, cur.month, cur.day) {
+      let mut hi = self.hours.length() - 1
+      while hi >= 0 {
+        let h = self.hours[hi]
+        if h <= cur.hour {
+          let mut mi = self.minutes.length() - 1
+          while mi >= 0 {
+            let m = self.minutes[mi]
+            if h < cur.hour || m <= cur.minute {
+              let mut si = self.seconds.length() - 1
+              while si >= 0 {
+                let sec = self.seconds[si]
+                if h < cur.hour || m < cur.minute || sec <= cur.second {
+                  return Some({ ..cur, hour: h, minute: m, second: sec, })
+                }
+                si = si - 1
+              }
+            }
+            mi = mi - 1
+          }
+        }
+        hi = hi - 1
+      }
+    }
+    cur = prev_day(cur)
+    days_left = days_left - 1
+  }
+  None
+}
+
+///|
+/// The previous `n` fire times strictly before `dt`, most recent
+/// first.
+pub fn Cron::prev_n(self : Cron, dt : DateTime, n : Int32) -> Array[DateTime] {
+  let out : Array[DateTime] = []
+  let mut cur = dt
+  let mut i = 0
+  while i < n {
+    match self.prev_before(cur) {
+      Some(prev) => {
+        out.push(prev)
+        cur = prev
+      }
+      None => return out
+    }
+    i = i + 1
+  }
+  out
+}
+
+///|
+/// How many times the schedule fires in `(start, end]`, counting at
+/// most `limit` (so dense schedules cannot run away). Useful for
+/// estimating load or billing units over a window.
+pub fn Cron::count_between(
+  self : Cron,
+  start : DateTime,
+  end : DateTime,
+  limit : Int32,
+) -> Int32 {
+  self.between(start, end, limit).length()
+}
+
+///|
 fn pad2(v : Int32) -> String {
   if v < 10 {
     "0" + v.to_string()

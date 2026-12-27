@@ -492,3 +492,134 @@ test "invalid L/W/# expressions are rejected" {
   assert_true(parse("0 9 * * 8#1") is Err(_))
   assert_true(parse("0 9 * * FOO#1") is Err(_))
 }
+
+///|
+test "prev_before mirrors next_after" {
+  let cron = parse("0 9 * * MON-FRI").unwrap()
+  // Monday 2026-12-28 08:00 -> Friday 2026-12-25 09:00.
+  let prev = cron
+    .prev_before({
+      year: 2026,
+      month: 12,
+      day: 28,
+      hour: 8,
+      minute: 0,
+      second: 0,
+    })
+    .unwrap()
+  assert_eq(prev.to_string(), "2026-12-25 09:00")
+  // Strictly before: exactly at fire time rolls back a day.
+  let at = cron
+    .prev_before({
+      year: 2026,
+      month: 12,
+      day: 28,
+      hour: 9,
+      minute: 0,
+      second: 0,
+    })
+    .unwrap()
+  assert_eq(at.to_string(), "2026-12-25 09:00")
+  // Round trip: next_after(prev) is the original fire time.
+  let back = cron.next_after(prev).unwrap()
+  assert_eq(back.to_string(), "2026-12-28 09:00")
+  // Month/year boundary and leap day backwards.
+  let monthly = parse("0 0 1 * *").unwrap()
+  assert_eq(
+    monthly
+    .prev_before({
+      year: 2027,
+      month: 1,
+      day: 1,
+      hour: 0,
+      minute: 0,
+      second: 0,
+    })
+    .unwrap()
+    .to_string(),
+    "2026-12-01 00:00",
+  )
+  let leap = parse("0 12 29 2 *").unwrap()
+  assert_eq(
+    leap
+    .prev_before({
+      year: 2030,
+      month: 1,
+      day: 1,
+      hour: 0,
+      minute: 0,
+      second: 0,
+    })
+    .unwrap()
+    .to_string(),
+    "2028-02-29 12:00",
+  )
+  // L special backwards: before 2027-01-15, last day was 2026-12-31.
+  let last = parse("0 9 L * *").unwrap()
+  assert_eq(
+    last
+    .prev_before({
+      year: 2027,
+      month: 1,
+      day: 15,
+      hour: 0,
+      minute: 0,
+      second: 0,
+    })
+    .unwrap()
+    .to_string(),
+    "2026-12-31 09:00",
+  )
+  // Impossible schedule.
+  assert_true(
+    parse("0 0 30 2 *")
+    .unwrap()
+    .prev_before({
+      year: 2026,
+      month: 1,
+      day: 1,
+      hour: 0,
+      minute: 0,
+      second: 0,
+    })
+    is None,
+  )
+}
+
+///|
+test "prev_n and count_between" {
+  let cron = parse("0 9 * * MON-FRI").unwrap()
+  let runs = cron.prev_n(
+    { year: 2026, month: 12, day: 29, hour: 10, minute: 0, second: 0, },
+    3,
+  )
+  assert_eq(runs.length(), 3)
+  assert_eq(runs[0].to_string(), "2026-12-29 09:00")
+  assert_eq(runs[1].to_string(), "2026-12-28 09:00")
+  assert_eq(runs[2].to_string(), "2026-12-25 09:00")
+  // Weekday 09:00 fires 4 times in (Dec 24 00:00, Dec 29 09:00].
+  assert_eq(
+    cron.count_between(
+      { year: 2026, month: 12, day: 24, hour: 0, minute: 0, second: 0, },
+      { year: 2026, month: 12, day: 29, hour: 9, minute: 0, second: 0, },
+      100,
+    ),
+    4,
+  )
+  // Seconds resolution backwards.
+  let every20 = parse("*/20 * * * * *").unwrap()
+  assert_eq(
+    every20
+    .prev_before({
+      year: 2026,
+      month: 12,
+      day: 25,
+      hour: 0,
+      minute: 0,
+      second: 5,
+    })
+    .unwrap()
+    .to_string_seconds(),
+    "2026-12-25 00:00:00",
+  )
+}
