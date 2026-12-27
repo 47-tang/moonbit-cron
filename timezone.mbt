@@ -158,13 +158,20 @@ pub fn Cron::next_after_in_zone(
 ) -> DateTime? {
   let mut cursor = dt_utc
   let mut attempts = 0
-  while attempts < 8 {
+  // Each retry advances `cursor` strictly (past a DST gap candidate
+  // or past a fall-back second occurrence), so this terminates; the
+  // cap only guards pathological dense schedules in the overlap hour
+  // (at most 3600 one-second skips).
+  while attempts < 100000 {
     let mut best : DateTime? = None
+    let mut earliest_rejected : DateTime? = None
+    let mut any_candidate = false
     for offset in [zone.std_offset, zone.dst_offset] {
       match self.next_after(cursor.add_minutes(offset)) {
         Some(local_dt) => {
+          any_candidate = true
           let candidate = local_dt.add_minutes(-offset)
-          if candidate.epoch_seconds() > dt_utc.epoch_seconds() &&
+          if candidate.epoch_seconds() > cursor.epoch_seconds() &&
             zone.offset_at_utc(candidate) == offset &&
             self.matches_in_zone(candidate, zone) {
             match best {
@@ -174,17 +181,45 @@ pub fn Cron::next_after_in_zone(
                   best = Some(candidate)
                 }
             }
+          } else if candidate.epoch_seconds() > cursor.epoch_seconds() {
+            // Wall time inside the spring-forward gap: remember it so
+            // we can jump straight past it, however far ahead it is.
+            match earliest_rejected {
+              None => earliest_rejected = Some(candidate)
+              Some(r) =>
+                if candidate.epoch_seconds() < r.epoch_seconds() {
+                  earliest_rejected = Some(candidate)
+                }
+            }
           }
         }
         None => ()
       }
     }
     match best {
-      Some(v) => return Some(v)
+      Some(v) => {
+        // Fall-back overlap: if the same wall time already fired an
+        // hour earlier, this is the second occurrence; skip it.
+        let earlier = v.add_seconds(-3600)
+        if self.matches_in_zone(earlier, zone) &&
+          zone.to_local(earlier) == zone.to_local(v) {
+          cursor = v
+          attempts = attempts + 1
+        } else {
+          return Some(v)
+        }
+      }
       None => {
-        // Candidate fell in a DST gap; step past it and retry.
-        cursor = cursor.add_seconds(3600)
-        attempts = attempts + 1
+        if !any_candidate {
+          return None
+        }
+        match earliest_rejected {
+          Some(r) => {
+            cursor = r
+            attempts = attempts + 1
+          }
+          None => return None
+        }
       }
     }
   }
