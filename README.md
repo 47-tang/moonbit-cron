@@ -1,6 +1,7 @@
 # moonbit-cron
 
 [![CI](https://github.com/47-tang/moonbit-cron/actions/workflows/ci.yml/badge.svg)](https://github.com/47-tang/moonbit-cron/actions/workflows/ci.yml)
+[![MoonCakes](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fmooncakes.io%2Fapi%2Fv0%2Fmanifest%2F47-tang%2Fmoonbit-cron&query=%24.latest_version&label=mooncakes&color=blue)](https://mooncakes.io/docs/47-tang/moonbit-cron)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![MoonBit](https://img.shields.io/badge/MoonBit-moonc%20%3E%3D%201.0.0--rc3-orange.svg)](https://www.moonbitlang.com)
 
@@ -118,30 +119,11 @@ let next_tick = every.next_after(start, start)
 
 Requires the MoonBit toolchain with moonc >= 1.0.0-rc3.
 
-This module is not yet published to mooncakes.io (publication is
-pending the maintainer's registry login). Until then, clone the
-repository and use it as a local workspace member:
+Published on [mooncakes.io](https://mooncakes.io/docs/47-tang/moonbit-cron).
+Add it to your project with:
 
 ```sh
-git clone https://github.com/47-tang/moonbit-cron
-```
-
-In your project's `moon.work`, list both modules as members:
-
-```
-members = [
-  ".",
-  "../moonbit-cron",
-]
-```
-
-Declare the dependency in your `moon.mod` (the version is resolved
-from the local checkout while it is a workspace member):
-
-```
-import {
-  "47-tang/moonbit-cron@0.4.2",
-}
+moon add 47-tang/moonbit-cron
 ```
 
 and import the package in your `moon.pkg`:
@@ -150,12 +132,6 @@ and import the package in your `moon.pkg`:
 import {
   "47-tang/moonbit-cron",
 }
-```
-
-Once published to mooncakes.io, installation will be:
-
-```sh
-moon add 47-tang/moonbit-cron
 ```
 
 ## API overview
