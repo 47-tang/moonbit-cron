@@ -715,3 +715,54 @@ test "deterministic jitter spreads start times" {
     jitter_offset("host-a", 300).to_int64(),
   )
 }
+
+///|
+test "regression: overflow, alias whitespace, leap gap, canonical OR" {
+  assert_true(parse("4294967301 * * * *") is Err(_))
+  assert_true(parse("99999999999999999999 * * * *") is Err(_))
+  assert_true(parse("  @daily  ") is Ok(_))
+  let leap = parse("0 0 29 2 *").unwrap()
+  // 2100 is not a leap year: 2096 -> 2104 is an 8-year gap.
+  assert_eq(
+    leap.next_after({
+      year: 2097, month: 1, day: 1, hour: 0, minute: 0, second: 0,
+    }).unwrap().to_string(),
+    "2104-02-29 00:00",
+  )
+  assert_eq(
+    leap.prev_before({
+      year: 2103, month: 1, day: 1, hour: 0, minute: 0, second: 0,
+    }).unwrap().to_string(),
+    "2096-02-29 00:00",
+  )
+  // Restricted-but-full dom keeps OR semantics in canonical form.
+  let full_dom = parse("0 0 */1 * MON").unwrap()
+  assert_eq(full_dom.to_expression(), "0 0 */1 * 1")
+  assert_false(full_dom.is_equivalent(parse("0 0 * * MON").unwrap()))
+  assert_true(
+    full_dom.is_equivalent(parse(full_dom.to_expression()).unwrap()),
+  )
+}
+
+///|
+test "regression: describe specials and invalid dates" {
+  assert_eq(
+    parse("0 0 L * MON").unwrap().describe(),
+    "On the last day of the month and every Monday (either condition) at 00:00",
+  )
+  assert_eq(
+    parse("0,30 9 L * *").unwrap().describe(),
+    "At minute 0 and 30 past hour 9 on the last day of the month",
+  )
+  let cron = parse("* * * * *").unwrap()
+  assert_false(cron.matches({
+    year: 2026, month: 2, day: 30, hour: 0, minute: 0, second: 0,
+  }))
+  assert_false(cron.matches({
+    year: 2026, month: 13, day: 1, hour: 0, minute: 0, second: 0,
+  }))
+  assert_eq(weekday(2026, 13, 1), -1)
+  assert_true(
+    { year: 2028, month: 2, day: 29, hour: 0, minute: 0, second: 0 }.is_valid(),
+  )
+}
