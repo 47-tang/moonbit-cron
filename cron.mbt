@@ -669,6 +669,7 @@ fn Cron::day_matches(
 /// Whether the schedule fires at `dt` (second resolution).
 /// When both day-of-month and day-of-week are restricted, standard cron
 /// semantics apply: a day matches if either field matches.
+
 ///|
 /// Whether `dt` is a real calendar date/time (month 1-12, day within
 /// the month including leap years, hour 0-23, minute/second 0-59).
@@ -1344,7 +1345,11 @@ pub fn Cron::describe(self : Cron) -> String {
       phrase = "Every day"
     } else if self.has_day_specials() {
       phrase = self.day_special_phrase() +
-        (if self.both_day_fields_restricted() { " (either condition)" } else { "" })
+        (if self.both_day_fields_restricted() {
+          " (either condition)"
+        } else {
+          ""
+        })
     } else if self.dow_restricted && !self.dom_restricted {
       if same_values(self.days_of_week, [1, 2, 3, 4, 5]) {
         phrase = "Every weekday"

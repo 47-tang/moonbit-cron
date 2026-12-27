@@ -21,7 +21,7 @@ pub(all) struct Zone {
 ///|
 /// A fixed-offset zone, e.g. `fixed_zone("UTC+08:00", 480)`.
 pub fn fixed_zone(name : String, offset_minutes : Int32) -> Zone {
-  { name, std_offset: offset_minutes, dst_offset: offset_minutes, rule: 0 }
+  { name, std_offset: offset_minutes, dst_offset: offset_minutes, rule: 0, }
 }
 
 ///|
@@ -30,23 +30,22 @@ pub fn fixed_zone(name : String, offset_minutes : Int32) -> Zone {
 pub fn zone(name : String) -> Zone? {
   match name {
     "UTC" | "Etc/UTC" => Some(fixed_zone("UTC", 0))
-    "Asia/Shanghai" | "Asia/Chongqing" =>
-      Some(fixed_zone("Asia/Shanghai", 480))
+    "Asia/Shanghai" | "Asia/Chongqing" => Some(fixed_zone("Asia/Shanghai", 480))
     "Asia/Tokyo" => Some(fixed_zone("Asia/Tokyo", 540))
     "Asia/Kolkata" => Some(fixed_zone("Asia/Kolkata", 330))
     "America/New_York" =>
-      Some({ name, std_offset: -300, dst_offset: -240, rule: 1 })
+      Some({ name, std_offset: -300, dst_offset: -240, rule: 1, })
     "America/Chicago" =>
-      Some({ name, std_offset: -360, dst_offset: -300, rule: 1 })
+      Some({ name, std_offset: -360, dst_offset: -300, rule: 1, })
     "America/Denver" =>
-      Some({ name, std_offset: -420, dst_offset: -360, rule: 1 })
+      Some({ name, std_offset: -420, dst_offset: -360, rule: 1, })
     "America/Los_Angeles" =>
-      Some({ name, std_offset: -480, dst_offset: -420, rule: 1 })
-    "Europe/London" => Some({ name, std_offset: 0, dst_offset: 60, rule: 2 })
+      Some({ name, std_offset: -480, dst_offset: -420, rule: 1, })
+    "Europe/London" => Some({ name, std_offset: 0, dst_offset: 60, rule: 2, })
     "Europe/Berlin" | "Europe/Paris" =>
-      Some({ name: "Europe/Berlin", std_offset: 60, dst_offset: 120, rule: 2 })
+      Some({ name: "Europe/Berlin", std_offset: 60, dst_offset: 120, rule: 2, })
     "Australia/Sydney" =>
-      Some({ name, std_offset: 600, dst_offset: 660, rule: 3 })
+      Some({ name, std_offset: 600, dst_offset: 660, rule: 3, })
     _ => None
   }
 }
@@ -68,13 +67,8 @@ fn last_weekday_dom(year : Int32, month : Int32, wd : Int32) -> Int32 {
 }
 
 ///|
-fn make_dt(
-  year : Int32,
-  month : Int32,
-  day : Int32,
-  hour : Int32,
-) -> DateTime {
-  { year, month, day, hour, minute: 0, second: 0 }
+fn make_dt(year : Int32, month : Int32, day : Int32, hour : Int32) -> DateTime {
+  { year, month, day, hour, minute: 0, second: 0, }
 }
 
 ///|
@@ -126,7 +120,11 @@ pub fn Zone::offset_at_utc(self : Zone, dt_utc : DateTime) -> Int32 {
   } else {
     t >= start && t < end
   }
-  if in_dst { self.dst_offset } else { self.std_offset }
+  if in_dst {
+    self.dst_offset
+  } else {
+    self.std_offset
+  }
 }
 
 ///|

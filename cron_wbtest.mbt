@@ -724,24 +724,31 @@ test "regression: overflow, alias whitespace, leap gap, canonical OR" {
   let leap = parse("0 0 29 2 *").unwrap()
   // 2100 is not a leap year: 2096 -> 2104 is an 8-year gap.
   assert_eq(
-    leap.next_after({
-      year: 2097, month: 1, day: 1, hour: 0, minute: 0, second: 0,
-    }).unwrap().to_string(),
+    leap
+    .next_after({ year: 2097, month: 1, day: 1, hour: 0, minute: 0, second: 0, })
+    .unwrap()
+    .to_string(),
     "2104-02-29 00:00",
   )
   assert_eq(
-    leap.prev_before({
-      year: 2103, month: 1, day: 1, hour: 0, minute: 0, second: 0,
-    }).unwrap().to_string(),
+    leap
+    .prev_before({
+      year: 2103,
+      month: 1,
+      day: 1,
+      hour: 0,
+      minute: 0,
+      second: 0,
+    })
+    .unwrap()
+    .to_string(),
     "2096-02-29 00:00",
   )
   // Restricted-but-full dom keeps OR semantics in canonical form.
   let full_dom = parse("0 0 */1 * MON").unwrap()
   assert_eq(full_dom.to_expression(), "0 0 */1 * 1")
   assert_false(full_dom.is_equivalent(parse("0 0 * * MON").unwrap()))
-  assert_true(
-    full_dom.is_equivalent(parse(full_dom.to_expression()).unwrap()),
-  )
+  assert_true(full_dom.is_equivalent(parse(full_dom.to_expression()).unwrap()))
 }
 
 ///|
@@ -755,15 +762,29 @@ test "regression: describe specials and invalid dates" {
     "At minute 0 and 30 past hour 9 on the last day of the month",
   )
   let cron = parse("* * * * *").unwrap()
-  assert_false(cron.matches({
-    year: 2026, month: 2, day: 30, hour: 0, minute: 0, second: 0,
-  }))
-  assert_false(cron.matches({
-    year: 2026, month: 13, day: 1, hour: 0, minute: 0, second: 0,
-  }))
+  assert_false(
+    cron.matches({
+      year: 2026,
+      month: 2,
+      day: 30,
+      hour: 0,
+      minute: 0,
+      second: 0,
+    }),
+  )
+  assert_false(
+    cron.matches({
+      year: 2026,
+      month: 13,
+      day: 1,
+      hour: 0,
+      minute: 0,
+      second: 0,
+    }),
+  )
   assert_eq(weekday(2026, 13, 1), -1)
   assert_true(
-    { year: 2028, month: 2, day: 29, hour: 0, minute: 0, second: 0 }.is_valid(),
+    { year: 2028, month: 2, day: 29, hour: 0, minute: 0, second: 0, }.is_valid(),
   )
 }
 
@@ -772,56 +793,124 @@ test "time zones with DST" {
   let ny = zone("America/New_York").unwrap()
   // Winter: EST = UTC-5; summer: EDT = UTC-4.
   assert_eq(
-    ny.offset_at_utc({ year: 2026, month: 1, day: 15, hour: 12, minute: 0, second: 0 }),
+    ny.offset_at_utc({
+      year: 2026,
+      month: 1,
+      day: 15,
+      hour: 12,
+      minute: 0,
+      second: 0,
+    }),
     -300,
   )
   assert_eq(
-    ny.offset_at_utc({ year: 2026, month: 7, day: 15, hour: 12, minute: 0, second: 0 }),
+    ny.offset_at_utc({
+      year: 2026,
+      month: 7,
+      day: 15,
+      hour: 12,
+      minute: 0,
+      second: 0,
+    }),
     -240,
   )
   // Weekday 09:00 New York = 14:00 UTC in winter, 13:00 UTC in summer.
   let work = parse("0 9 * * MON-FRI").unwrap()
   assert_eq(
-    work.next_after_in_zone(
-      { year: 2026, month: 1, day: 15, hour: 0, minute: 0, second: 0 }, ny,
-    ).unwrap().to_string(),
+    work
+    .next_after_in_zone(
+      { year: 2026, month: 1, day: 15, hour: 0, minute: 0, second: 0, },
+      ny,
+    )
+    .unwrap()
+    .to_string(),
     "2026-01-15 14:00",
   )
   assert_eq(
-    work.next_after_in_zone(
-      { year: 2026, month: 7, day: 15, hour: 0, minute: 0, second: 0 }, ny,
-    ).unwrap().to_string(),
+    work
+    .next_after_in_zone(
+      { year: 2026, month: 7, day: 15, hour: 0, minute: 0, second: 0, },
+      ny,
+    )
+    .unwrap()
+    .to_string(),
     "2026-07-15 13:00",
   )
   // EU: Berlin switches at 01:00 UTC last Sunday of March 2026-03-29.
   let berlin = zone("Europe/Berlin").unwrap()
   assert_eq(
-    berlin.offset_at_utc({ year: 2026, month: 3, day: 29, hour: 0, minute: 59, second: 0 }),
+    berlin.offset_at_utc({
+      year: 2026,
+      month: 3,
+      day: 29,
+      hour: 0,
+      minute: 59,
+      second: 0,
+    }),
     60,
   )
   assert_eq(
-    berlin.offset_at_utc({ year: 2026, month: 3, day: 29, hour: 1, minute: 0, second: 0 }),
+    berlin.offset_at_utc({
+      year: 2026,
+      month: 3,
+      day: 29,
+      hour: 1,
+      minute: 0,
+      second: 0,
+    }),
     120,
   )
   // Sydney DST wraps the year: January is DST (+11), July is not (+10).
   let sydney = zone("Australia/Sydney").unwrap()
   assert_eq(
-    sydney.offset_at_utc({ year: 2026, month: 1, day: 15, hour: 0, minute: 0, second: 0 }),
+    sydney.offset_at_utc({
+      year: 2026,
+      month: 1,
+      day: 15,
+      hour: 0,
+      minute: 0,
+      second: 0,
+    }),
     660,
   )
   assert_eq(
-    sydney.offset_at_utc({ year: 2026, month: 7, day: 15, hour: 0, minute: 0, second: 0 }),
+    sydney.offset_at_utc({
+      year: 2026,
+      month: 7,
+      day: 15,
+      hour: 0,
+      minute: 0,
+      second: 0,
+    }),
     600,
   )
-  assert_eq(zone("Asia/Shanghai").unwrap().offset_at_utc(
-    { year: 2026, month: 7, day: 15, hour: 0, minute: 0, second: 0 }), 480)
+  assert_eq(
+    zone("Asia/Shanghai")
+    .unwrap()
+    .offset_at_utc({
+      year: 2026,
+      month: 7,
+      day: 15,
+      hour: 0,
+      minute: 0,
+      second: 0,
+    }),
+    480,
+  )
   assert_true(zone("Mars/Olympus") is None)
 }
 
 ///|
 test "iterator, validate, @every" {
   let cron = parse("0 9 * * MON-FRI").unwrap()
-  let it = cron.iter_from({ year: 2026, month: 12, day: 24, hour: 12, minute: 0, second: 0 })
+  let it = cron.iter_from({
+    year: 2026,
+    month: 12,
+    day: 24,
+    hour: 12,
+    minute: 0,
+    second: 0,
+  })
   assert_eq(it.next().unwrap().to_string(), "2026-12-25 09:00")
   assert_eq(it.take(2).length(), 2)
   assert_eq(validate("0 9 * * MON-FRI").unwrap(), "0 9 * * 1-5")
@@ -834,13 +923,38 @@ test "iterator, validate, @every" {
   assert_true(parse_duration("10") is Err(_))
   assert_true(parse_duration("0s") is Err(_))
   let every = parse_every("@every 90m").unwrap()
-  let anchor : DateTime = { year: 2026, month: 12, day: 24, hour: 0, minute: 0, second: 0 }
+  let anchor : DateTime = {
+    year: 2026,
+    month: 12,
+    day: 24,
+    hour: 0,
+    minute: 0,
+    second: 0,
+  }
   assert_eq(
-    every.next_after(anchor, { year: 2026, month: 12, day: 24, hour: 1, minute: 0, second: 0 }).to_string(),
+    every
+    .next_after(anchor, {
+      year: 2026,
+      month: 12,
+      day: 24,
+      hour: 1,
+      minute: 0,
+      second: 0,
+    })
+    .to_string(),
     "2026-12-24 01:30",
   )
   assert_eq(
-    every.next_after(anchor, { year: 2026, month: 12, day: 24, hour: 1, minute: 30, second: 0 }).to_string(),
+    every
+    .next_after(anchor, {
+      year: 2026,
+      month: 12,
+      day: 24,
+      hour: 1,
+      minute: 30,
+      second: 0,
+    })
+    .to_string(),
     "2026-12-24 03:00",
   )
 }
@@ -848,12 +962,16 @@ test "iterator, validate, @every" {
 ///|
 test "properties: next/prev inverse and matches consistency" {
   let exprs = [
-    "*/15 9-17 * * MON-FRI", "0 9 L * *", "30 4 1,15 * *",
-    "0 0 29 2 *", "*/20 * * * * *", "0 9 * * MON#1",
-    "0 12 15W * *", "0 0 * * FRIL", "0 9 1 * MON",
+    "*/15 9-17 * * MON-FRI", "0 9 L * *", "30 4 1,15 * *", "0 0 29 2 *", "*/20 * * * * *",
+    "0 9 * * MON#1", "0 12 15W * *", "0 0 * * FRIL", "0 9 1 * MON",
   ]
   let base : DateTime = {
-    year: 2026, month: 12, day: 24, hour: 12, minute: 34, second: 56,
+    year: 2026,
+    month: 12,
+    day: 24,
+    hour: 12,
+    minute: 34,
+    second: 56,
   }
   for expr in exprs {
     let cron = parse(expr).unwrap()
@@ -878,10 +996,20 @@ test "properties: next/prev inverse and matches consistency" {
 test "properties: between/count/iterator agree" {
   let cron = parse("*/15 * * * *").unwrap()
   let start : DateTime = {
-    year: 2026, month: 12, day: 24, hour: 0, minute: 0, second: 0,
+    year: 2026,
+    month: 12,
+    day: 24,
+    hour: 0,
+    minute: 0,
+    second: 0,
   }
   let end : DateTime = {
-    year: 2026, month: 12, day: 25, hour: 0, minute: 0, second: 0,
+    year: 2026,
+    month: 12,
+    day: 25,
+    hour: 0,
+    minute: 0,
+    second: 0,
   }
   assert_eq(cron.between(start, end, 1000).length(), 96)
   assert_eq(cron.count_between(start, end, 1000), 96)

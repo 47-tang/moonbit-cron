@@ -10,7 +10,7 @@ pub struct CronIter {
 ///|
 /// Start iterating fire times strictly after `dt`.
 pub fn Cron::iter_from(self : Cron, dt : DateTime) -> CronIter {
-  { cron: self, cur: dt }
+  { cron: self, cur: dt, }
 }
 
 ///|
@@ -61,7 +61,11 @@ pub fn validate(expr : String) -> Result[String, String] {
         let name = names[i + offset]
         if starts_with(e, name + ":") {
           return Err(
-            "field " + (i + 1).to_string() + " (" + name + "): " +
+            "field " +
+            (i + 1).to_string() +
+            " (" +
+            name +
+            "): " +
             strip_prefix(e, name.length() + 2),
           )
         }
@@ -135,7 +139,7 @@ pub fn parse_every(expr : String) -> Result[Every, String] {
     return Err("expected '@every <duration>', got: " + expr)
   }
   match parse_duration(parts[1]) {
-    Ok(secs) => Ok({ interval_seconds: secs })
+    Ok(secs) => Ok({ interval_seconds: secs, })
     Err(e) => Err(e)
   }
 }

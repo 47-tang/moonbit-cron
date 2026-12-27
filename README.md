@@ -1,5 +1,8 @@
 # moonbit-cron
 
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![MoonBit](https://img.shields.io/badge/MoonBit-moonc%20%3E%3D%201.0.0--rc3-orange.svg)](https://www.moonbitlang.com)
+
 A cron expression parser and next-run calculator written in MoonBit.
 
 Parse a standard 5-field (or extended 6-field, with seconds) cron
@@ -21,13 +24,19 @@ month lengths, leap years, and the standard day-of-month / day-of-week
 - Aliases: `@yearly`, `@annually`, `@monthly`, `@weekly`, `@daily`,
   `@midnight`, `@hourly`
 - Validation with descriptive errors (out-of-range values, bad steps, …)
-- `next_after` / `next_n` search up to ~5 years; impossible schedules such
+- `next_after` / `next_n` search up to ~10 years (covers the 8-year
+  Feb-29 gap across non-leap century years); impossible schedules such
   as `0 0 30 2 *` return `None` instead of looping forever
 - `between(start, end, limit)` enumerates fire times in a window
 - Fixed UTC offset support: `matches_in_offset`, `next_after_in_offset`,
-  `next_n_in_offset` (for example offset `480` = UTC+08:00). Only fixed
-  offsets — no daylight-saving or named-timezone database; pass the
-  offset in effect for the date in question
+  `next_n_in_offset` (for example offset `480` = UTC+08:00)
+- Named time zones with daylight saving: `zone("America/New_York")`,
+  `zone("Europe/Berlin")`, `zone("Australia/Sydney")`,
+  `zone("Asia/Shanghai")` and more, with `next_after_in_zone` /
+  `matches_in_zone`. US, EU and southern-hemisphere DST rules are
+  built in (no full tz database; historical rule changes are not
+  modelled). Spring-forward gap times never fire that day;
+  fall-back overlap times fire at their first occurrence
 - Human-readable descriptions: `describe()` in English
   (`"Every weekday at 09:00"`) and `describe_zh()` in Chinese
   (`"工作日 09:00"`)
@@ -44,6 +53,12 @@ month lengths, leap years, and the standard day-of-month / day-of-week
   schedules by canonical form
 - Deterministic jitter: `next_after_jittered(dt, seed, seconds)`
   spreads start times across a fleet without coordination
+- Lazy iterator: `cron.iter_from(dt)` yields fire times one at a
+  time (`next()` / `take(n)`) without materializing a list
+- `validate(expr)` reports the offending field and position and
+  returns the canonical expression on success
+- Go-style interval schedules: `parse_every("@every 1h30m")` with
+  `parse_duration` (`90s`, `15m`, `2d`)
 
 ## Usage
 
@@ -83,6 +98,19 @@ let same = cron.is_equivalent(@moonbit-cron.parse("0 9 * * 1-5").unwrap())
 
 // Spread a fleet's start times over 5 minutes, deterministically.
 let jittered = cron.next_after_jittered(start, "host-a", 300)
+
+// Named time zone with DST: weekday 09:00 in New York, in UTC.
+let ny = @moonbit-cron.zone("America/New_York").unwrap()
+let next_ny = cron.next_after_in_zone(start, ny)
+
+// Lazy iteration and validation.
+let iter = cron.iter_from(start)
+let upcoming = iter.take(3)
+let canonical = @moonbit-cron.validate("0 9 * * MON-FRI") // Ok("0 9 * * 1-5")
+
+// Interval schedule: every 90 minutes from an anchor.
+let every = @moonbit-cron.parse_every("@every 90m").unwrap()
+let next_tick = every.next_after(start, start)
 ```
 
 ## Install
