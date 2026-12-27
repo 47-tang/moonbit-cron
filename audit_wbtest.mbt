@@ -394,7 +394,7 @@ test "audit: canonical form matrix and dedup (regression)" {
   assert_eq(parse("09 09 * * *").unwrap().to_expression(), "9 9 * * *")
   assert_eq(parse("0 9 * JAN *").unwrap().to_expression(), "0 9 * 1 *")
   assert_eq(parse("*/1 * * * *").unwrap().to_expression(), "* * * * *")
-  assert_eq(parse("0 9 * * 0-7").unwrap().to_expression(), "0 9 * * */1")
+  assert_eq(parse("0 9 * * 0-7").unwrap().to_expression(), "0 9 * * *")
   assert_eq(parse("0 9 L-0 * *").unwrap().to_expression(), "0 9 L * *")
   assert_eq(parse("0 9 * * 7L").unwrap().to_expression(), "0 9 * * 0L")
 }

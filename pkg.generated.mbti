@@ -41,7 +41,7 @@ pub(all) struct Cron {
   dom_restricted : Bool
   dow_restricted : Bool
   source : String
-  dom_last_offset : Int32
+  dom_last_offsets : Array[Int32]
   dom_last_weekday : Bool
   dom_nearest_weekday : Array[Int32]
   dow_nth : Array[(Int32, Int32)]

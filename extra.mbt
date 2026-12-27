@@ -55,6 +55,9 @@ pub fn validate(expr : String) -> Result[String, String] {
         "second", "minute", "hour", "day-of-month", "month", "day-of-week",
       ]
       let fields = split_ws(join_strs(split_ws(expr), " "))
+      if fields.length() != 5 && fields.length() != 6 {
+        return Err(e)
+      }
       let offset = if fields.length() == 6 { 0 } else { 1 }
       let mut i = 0
       while i < fields.length() {
@@ -155,6 +158,12 @@ pub fn Every::next_after(
   anchor : DateTime,
   dt : DateTime,
 ) -> DateTime {
+  if self.interval_seconds <= 0 {
+    // Only reachable by constructing Every directly with a
+    // non-positive interval (parse_every rejects those); never
+    // divide by zero.
+    return dt.add_seconds(1)
+  }
   let elapsed = dt.epoch_seconds() - anchor.epoch_seconds()
   let interval = self.interval_seconds.to_int64()
   // floor(elapsed / interval) + 1, also for negative elapsed, so the

@@ -29,10 +29,10 @@ pub(all) struct Cron {
   dom_restricted : Bool
   dow_restricted : Bool
   source : String
-  // Quartz-style day-of-month specials: `L` / `L-3` (offset from the
-  // last day, -1 = absent), `LW` (last weekday of the month) and
-  // `15W` (nearest weekday to the 15th).
-  dom_last_offset : Int32
+  // Quartz-style day-of-month specials: `L` / `L-3` (offsets from
+  // the last day; several may be combined, e.g. `L,L-3`), `LW`
+  // (last weekday of the month) and `15W` (nearest weekday).
+  dom_last_offsets : Array[Int32]
   dom_last_weekday : Bool
   dom_nearest_weekday : Array[Int32]
   // Quartz-style day-of-week specials as (weekday, n) pairs: `MON#1`
@@ -62,12 +62,10 @@ pub fn weekday(year : Int32, month : Int32, day : Int32) -> Int32 {
   if month < 1 || month > 12 {
     return -1
   }
-  let offsets = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4]
-  let mut y = year
-  if month < 3 {
-    y = y - 1
-  }
-  (y + y / 4 - y / 100 + y / 400 + offsets[month - 1] + day) % 7
+  // 1970-01-01 (day 0 of days_from_civil) was a Thursday (4).
+  // The double-mod keeps the result in 0-6 for dates before the
+  // epoch, including year 0 and negative years.
+  ((days_from_civil(year, month, day) + 4) % 7 + 7) % 7
 }
 
 ///|
@@ -351,15 +349,17 @@ fn strip_suffix(s : String, n : Int32) -> String {
 /// (values, last_offset, last_weekday, nearest_weekday_days).
 fn parse_dom_field(
   field : String,
-) -> Result[(Array[Int32], Int32, Bool, Array[Int32]), String] {
+) -> Result[(Array[Int32], Array[Int32], Bool, Array[Int32]), String] {
   let plain : Array[String] = []
-  let mut last_offset = -1
+  let last_offsets : Array[Int32] = []
   let mut last_weekday = false
   let nearest : Array[Int32] = []
   for raw in split_char(field, ',') {
     let item = upper(raw)
     if item == "L" {
-      last_offset = 0
+      if !contains(last_offsets, 0) {
+        last_offsets.push(0)
+      }
     } else if item == "LW" {
       last_weekday = true
     } else if starts_with(item, "L-") {
@@ -368,7 +368,9 @@ fn parse_dom_field(
           if v < 0 || v > 30 {
             return Err("day-of-month: L offset out of range 0-30: " + raw)
           }
-          last_offset = v
+          if !contains(last_offsets, v) {
+            last_offsets.push(v)
+          }
         }
         Err(e) => return Err("day-of-month: " + e)
       }
@@ -397,7 +399,8 @@ fn parse_dom_field(
     }
   }
   nearest.sort()
-  Ok((values, last_offset, last_weekday, nearest))
+  last_offsets.sort()
+  Ok((values, last_offsets, last_weekday, nearest))
 }
 
 ///|
@@ -526,7 +529,7 @@ pub fn parse(expr : String) -> Result[Cron, String] {
     Ok(v) => v
     Err(e) => return Err("hour: " + e)
   }
-  let (dom, dom_last_offset, dom_last_weekday, dom_nearest_weekday) = match
+  let (dom, dom_last_offsets, dom_last_weekday, dom_nearest_weekday) = match
     parse_dom_field(fields[base + 2]) {
     Ok(v) => v
     Err(e) => return Err(e)
@@ -551,7 +554,7 @@ pub fn parse(expr : String) -> Result[Cron, String] {
     dom_restricted: fields[base + 2] != "*" && fields[base + 2] != "?",
     dow_restricted: fields[base + 4] != "*" && fields[base + 4] != "?",
     source: expr,
-    dom_last_offset,
+    dom_last_offsets,
     dom_last_weekday,
     dom_nearest_weekday,
     dow_nth,
@@ -611,8 +614,10 @@ fn Cron::dom_matches(
     return true
   }
   let dim = days_in_month(year, month)
-  if self.dom_last_offset >= 0 && day == dim - self.dom_last_offset {
-    return true
+  for offset in self.dom_last_offsets {
+    if day == dim - offset {
+      return true
+    }
   }
   if self.dom_last_weekday && day == last_weekday_day(year, month) {
     return true
@@ -1204,7 +1209,7 @@ fn Cron::day_unrestricted(self : Cron) -> Bool {
 
 ///|
 fn Cron::has_day_specials(self : Cron) -> Bool {
-  self.dom_last_offset >= 0 ||
+  self.dom_last_offsets.length() > 0 ||
   self.dom_last_weekday ||
   self.dom_nearest_weekday.length() > 0 ||
   self.dow_nth.length() > 0
@@ -1241,13 +1246,14 @@ fn Cron::day_special_phrase(self : Cron) -> String {
       }
     }
   }
-  if self.dom_last_offset == 0 {
-    parts.push("the last day of the month")
-  } else if self.dom_last_offset > 0 {
-    parts.push(
-      self.dom_last_offset.to_string() +
-      " day(s) before the last day of the month",
-    )
+  for offset in self.dom_last_offsets {
+    if offset == 0 {
+      parts.push("the last day of the month")
+    } else {
+      parts.push(
+        offset.to_string() + " day(s) before the last day of the month",
+      )
+    }
   }
   if self.dom_last_weekday {
     parts.push("the last weekday of the month")
@@ -1283,12 +1289,12 @@ fn Cron::day_special_phrase_zh(self : Cron) -> String {
       }
     }
   }
-  if self.dom_last_offset == 0 {
-    parts.push("每月最后一天")
-  } else if self.dom_last_offset > 0 {
-    parts.push(
-      "每月倒数第" + (self.dom_last_offset + 1).to_string() + "天",
-    )
+  for offset in self.dom_last_offsets {
+    if offset == 0 {
+      parts.push("每月最后一天")
+    } else {
+      parts.push("每月倒数第" + (offset + 1).to_string() + "天")
+    }
   }
   if self.dom_last_weekday {
     parts.push("每月最后一个工作日")
@@ -1316,6 +1322,12 @@ fn Cron::day_special_phrase_zh(self : Cron) -> String {
 /// `"Every weekday at 09:00"` for `0 9 * * MON-FRI` and
 /// `"Every 15 minutes"` for `*/15 * * * *`.
 pub fn Cron::describe(self : Cron) -> String {
+  if self.seconds.length() == 0 ||
+    self.minutes.length() == 0 ||
+    self.hours.length() == 0 ||
+    self.months.length() == 0 {
+    return "Never (empty schedule)"
+  }
   let months_full = is_full(self.months, 1, 12)
   // Frequent schedules get a short form.
   if self.day_unrestricted() && months_full {
@@ -1370,7 +1382,12 @@ pub fn Cron::describe(self : Cron) -> String {
         at
     }
     let mut phrase = ""
-    if self.day_unrestricted() {
+    if self.day_unrestricted() ||
+      (
+        self.both_day_fields_restricted() &&
+        (is_full(self.days_of_month, 1, 31) || is_full(self.days_of_week, 0, 6))
+      ) {
+      // OR semantics with a full day field fires every day.
       phrase = "Every day"
     } else if self.has_day_specials() {
       phrase = self.day_special_phrase() +
@@ -1518,6 +1535,12 @@ fn weekday_name_zh(d : Int32) -> String {
 /// `*/15 * * * *`. Uncommon shapes fall back to the English
 /// description.
 pub fn Cron::describe_zh(self : Cron) -> String {
+  if self.seconds.length() == 0 ||
+    self.minutes.length() == 0 ||
+    self.hours.length() == 0 ||
+    self.months.length() == 0 {
+    return "永不触发（空调度）"
+  }
   let months_full = is_full(self.months, 1, 12)
   if self.day_unrestricted() && months_full {
     if self.has_seconds &&
@@ -1566,7 +1589,11 @@ pub fn Cron::describe_zh(self : Cron) -> String {
         at
     }
     let mut phrase = ""
-    if self.day_unrestricted() {
+    if self.day_unrestricted() ||
+      (
+        self.both_day_fields_restricted() &&
+        (is_full(self.days_of_month, 1, 31) || is_full(self.days_of_week, 0, 6))
+      ) {
       phrase = "每天"
     } else if self.has_day_specials() {
       phrase = self.day_special_phrase_zh() +
@@ -1783,20 +1810,26 @@ pub fn Cron::to_expression(self : Cron) -> String {
   let dom_parts : Array[String] = []
   if self.dom_restricted {
     if self.days_of_month.length() > 0 {
-      // A restricted-but-full dom (e.g. `*/1`) must stay restricted:
-      // writing `*` would change dom/dow OR semantics.
-      dom_parts.push(
-        if is_full(self.days_of_month, 1, 31) {
-          "*/1"
-        } else {
-          field_to_string(self.days_of_month, 1, 31, true)
-        },
-      )
+      // A restricted-but-full dom (e.g. `*/1`) must stay restricted
+      // only when dow is also restricted: writing `*` would change
+      // dom/dow OR semantics. Otherwise it is just `*`.
+      if is_full(self.days_of_month, 1, 31) {
+        if self.dow_restricted ||
+          self.dom_last_offsets.length() > 0 ||
+          self.dom_last_weekday ||
+          self.dom_nearest_weekday.length() > 0 {
+          dom_parts.push("*/1")
+        }
+      } else {
+        dom_parts.push(field_to_string(self.days_of_month, 1, 31, true))
+      }
     }
-    if self.dom_last_offset == 0 {
-      dom_parts.push("L")
-    } else if self.dom_last_offset > 0 {
-      dom_parts.push("L-" + self.dom_last_offset.to_string())
+    for offset in self.dom_last_offsets {
+      if offset == 0 {
+        dom_parts.push("L")
+      } else {
+        dom_parts.push("L-" + offset.to_string())
+      }
     }
     if self.dom_last_weekday {
       dom_parts.push("LW")
@@ -1813,13 +1846,13 @@ pub fn Cron::to_expression(self : Cron) -> String {
   let dow_parts : Array[String] = []
   if self.dow_restricted {
     if self.days_of_week.length() > 0 {
-      dow_parts.push(
-        if is_full(self.days_of_week, 0, 6) {
-          "*/1"
-        } else {
-          field_to_string(self.days_of_week, 0, 6, true)
-        },
-      )
+      if is_full(self.days_of_week, 0, 6) {
+        if self.dom_restricted || self.dow_nth.length() > 0 {
+          dow_parts.push("*/1")
+        }
+      } else {
+        dow_parts.push(field_to_string(self.days_of_week, 0, 6, true))
+      }
     }
     for (d, n) in self.dow_nth {
       if n == -1 {
