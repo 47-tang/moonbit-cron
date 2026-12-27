@@ -441,7 +441,10 @@ fn parse_dow_field(
       if n < 1 || n > 5 {
         return Err("day-of-week: # occurrence out of range 1-5: " + raw)
       }
-      nth.push((if dow == 7 { 0 } else { dow }, n))
+      let pair = (if dow == 7 { 0 } else { dow }, n)
+      if !nth.contains(pair) {
+        nth.push(pair)
+      }
     } else if hash_parts.length() > 2 {
       return Err("day-of-week: invalid # expression: " + raw)
     } else if ends_with(item, "L") && item.length() > 1 {
@@ -450,7 +453,10 @@ fn parse_dow_field(
           if v < 0 || v > 7 {
             return Err("day-of-week: value out of range 0-7: " + raw)
           }
-          nth.push((if v == 7 { 0 } else { v }, -1))
+          let pair = (if v == 7 { 0 } else { v }, -1)
+          if !nth.contains(pair) {
+            nth.push(pair)
+          }
         }
         Err(e) => return Err("day-of-week: " + e)
       }
@@ -728,6 +734,9 @@ fn next_day(dt : DateTime) -> DateTime {
 /// The first fire time strictly after `dt`, searching up to ~10 years.
 /// Returns `None` for impossible schedules such as `0 0 30 2 *`.
 pub fn Cron::next_after(self : Cron, dt : DateTime) -> DateTime? {
+  if !dt.is_valid() {
+    return None
+  }
   // Start at the next second.
   let mut cur : DateTime = if dt.second < 59 {
     { ..dt, second: dt.second + 1, }
@@ -808,6 +817,9 @@ fn prev_day(dt : DateTime) -> DateTime {
 /// image of `next_after`, useful for "when did this job last run?"
 /// and for catching up missed runs after downtime.
 pub fn Cron::prev_before(self : Cron, dt : DateTime) -> DateTime? {
+  if !dt.is_valid() {
+    return None
+  }
   // Start at the previous second.
   let mut cur : DateTime = if dt.second > 0 {
     { ..dt, second: dt.second - 1, }
@@ -970,30 +982,39 @@ pub fn DateTime::epoch_seconds(self : DateTime) -> Int64 {
 /// Shift a date/time by `delta` seconds (may be negative), rolling
 /// over day, month and year boundaries correctly.
 pub fn DateTime::add_seconds(self : DateTime, delta : Int32) -> DateTime {
-  let total = self.hour * 3600 + self.minute * 60 + self.second + delta
-  let mut day_delta = total / 86400
-  let mut secs = total % 86400
-  if secs < 0 {
-    secs = secs + 86400
-    day_delta = day_delta - 1
+  self.add_seconds64(delta.to_int64())
+}
+
+///|
+/// `add_seconds` with a 64-bit delta, for spans beyond ~68 years.
+fn DateTime::add_seconds64(self : DateTime, delta : Int64) -> DateTime {
+  let total = self.hour.to_int64() * 3600L +
+    self.minute.to_int64() * 60L +
+    self.second.to_int64() +
+    delta
+  let mut day_delta = total / 86400L
+  let mut secs = total % 86400L
+  if secs < 0L {
+    secs = secs + 86400L
+    day_delta = day_delta - 1L
   }
   let (year, month, day) = civil_from_days(
-    days_from_civil(self.year, self.month, self.day) + day_delta,
+    days_from_civil(self.year, self.month, self.day) + day_delta.to_int(),
   )
   {
     year,
     month,
     day,
-    hour: secs / 3600,
-    minute: secs % 3600 / 60,
-    second: secs % 60,
+    hour: (secs / 3600L).to_int(),
+    minute: (secs % 3600L / 60L).to_int(),
+    second: (secs % 60L).to_int(),
   }
 }
 
 ///|
 /// Shift a date/time by `delta` minutes (may be negative).
 pub fn DateTime::add_minutes(self : DateTime, delta : Int32) -> DateTime {
-  self.add_seconds(delta * 60)
+  self.add_seconds64(delta.to_int64() * 60L)
 }
 
 ///|
@@ -1212,8 +1233,12 @@ fn ordinal(n : Int32) -> String {
 fn Cron::day_special_phrase(self : Cron) -> String {
   let parts : Array[String] = []
   if self.dom_restricted {
-    for d in self.days_of_month {
-      parts.push("day " + d.to_string() + " of the month")
+    if is_full(self.days_of_month, 1, 31) {
+      parts.push("every day of the month")
+    } else {
+      for d in self.days_of_month {
+        parts.push("day " + d.to_string() + " of the month")
+      }
     }
   }
   if self.dom_last_offset == 0 {
@@ -1250,8 +1275,12 @@ fn Cron::day_special_phrase(self : Cron) -> String {
 fn Cron::day_special_phrase_zh(self : Cron) -> String {
   let parts : Array[String] = []
   if self.dom_restricted {
-    for d in self.days_of_month {
-      parts.push("每月" + d.to_string() + "日")
+    if is_full(self.days_of_month, 1, 31) {
+      parts.push("每月每天")
+    } else {
+      for d in self.days_of_month {
+        parts.push("每月" + d.to_string() + "日")
+      }
     }
   }
   if self.dom_last_offset == 0 {
@@ -1350,6 +1379,14 @@ pub fn Cron::describe(self : Cron) -> String {
         } else {
           ""
         })
+    } else if self.dow_restricted &&
+      !self.dom_restricted &&
+      is_full(self.days_of_week, 0, 6) {
+      phrase = "Every day"
+    } else if self.dom_restricted &&
+      !self.dow_restricted &&
+      is_full(self.days_of_month, 1, 31) {
+      phrase = "Every day"
     } else if self.dow_restricted && !self.dom_restricted {
       if same_values(self.days_of_week, [1, 2, 3, 4, 5]) {
         phrase = "Every weekday"
@@ -1414,7 +1451,27 @@ pub fn Cron::describe(self : Cron) -> String {
     }
     out = out + ", at second " + join_and(second_parts)
   }
-  if self.dow_restricted && !self.dom_restricted {
+  if self.has_day_specials() {
+    out = out + " on " + strip_prefix(self.day_special_phrase(), 3)
+    if self.both_day_fields_restricted() {
+      out = out + " (either condition)"
+    }
+  } else if self.both_day_fields_restricted() {
+    let days : Array[String] = []
+    for d in self.days_of_month {
+      days.push(d.to_string())
+    }
+    let names : Array[String] = []
+    for d in self.days_of_week {
+      names.push(weekday_name(d) + "s")
+    }
+    out = out +
+      " on day " +
+      join_and(days) +
+      " of the month and on " +
+      join_and(names) +
+      " (either condition)"
+  } else if self.dow_restricted {
     if same_values(self.days_of_week, [1, 2, 3, 4, 5]) {
       out = out + " on weekdays"
     } else {
@@ -1424,8 +1481,6 @@ pub fn Cron::describe(self : Cron) -> String {
       }
       out = out + " on " + join_and(names)
     }
-  } else if self.has_day_specials() {
-    out = out + " on " + strip_prefix(self.day_special_phrase(), 3)
   } else if self.dom_restricted {
     let days : Array[String] = []
     for d in self.days_of_month {
@@ -1514,7 +1569,23 @@ pub fn Cron::describe_zh(self : Cron) -> String {
     if self.day_unrestricted() {
       phrase = "每天"
     } else if self.has_day_specials() {
-      phrase = self.day_special_phrase_zh()
+      phrase = self.day_special_phrase_zh() +
+        (if self.both_day_fields_restricted() {
+          "（任一条件）"
+        } else {
+          ""
+        })
+    } else if (
+        self.dow_restricted &&
+        !self.dom_restricted &&
+        is_full(self.days_of_week, 0, 6)
+      ) ||
+      (
+        self.dom_restricted &&
+        !self.dow_restricted &&
+        is_full(self.days_of_month, 1, 31)
+      ) {
+      phrase = "每天"
     } else if self.dow_restricted && !self.dom_restricted {
       if same_values(self.days_of_week, [1, 2, 3, 4, 5]) {
         phrase = "工作日"
@@ -1587,7 +1658,7 @@ pub fn Cron::first_conflict(
   start : DateTime,
   max_days : Int32,
 ) -> DateTime? {
-  let deadline = start.add_seconds(max_days * 86400).epoch_seconds()
+  let deadline = start.epoch_seconds() + max_days.to_int64() * 86400L
   let mut a = match self.next_after(start) {
     Some(v) => v
     None => return None

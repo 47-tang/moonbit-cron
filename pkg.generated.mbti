@@ -8,13 +8,23 @@ import {
 // Values
 pub fn days_in_month(Int32, Int32) -> Int32
 
+pub fn fixed_zone(String, Int32) -> Zone
+
 pub fn is_leap_year(Int32) -> Bool
 
 pub fn jitter_offset(String, Int32) -> Int32
 
 pub fn parse(String) -> Result[Cron, String]
 
+pub fn parse_duration(String) -> Result[Int32, String]
+
+pub fn parse_every(String) -> Result[Every, String]
+
+pub fn validate(String) -> Result[String, String]
+
 pub fn weekday(Int32, Int32, Int32) -> Int32
+
+pub fn zone(String) -> Zone?
 
 // Errors
 
@@ -44,16 +54,27 @@ pub fn Cron::describe(Self) -> String
 pub fn Cron::describe_zh(Self) -> String
 pub fn Cron::first_conflict(Self, Self, DateTime, Int32) -> DateTime?
 pub fn Cron::is_equivalent(Self, Self) -> Bool
+pub fn Cron::iter_from(Self, DateTime) -> CronIter
 pub fn Cron::matches(Self, DateTime) -> Bool
 pub fn Cron::matches_in_offset(Self, DateTime, Int32) -> Bool
+pub fn Cron::matches_in_zone(Self, DateTime, Zone) -> Bool
 pub fn Cron::next_after(Self, DateTime) -> DateTime?
 pub fn Cron::next_after_in_offset(Self, DateTime, Int32) -> DateTime?
+pub fn Cron::next_after_in_zone(Self, DateTime, Zone) -> DateTime?
 pub fn Cron::next_after_jittered(Self, DateTime, String, Int32) -> DateTime?
 pub fn Cron::next_n(Self, DateTime, Int32) -> Array[DateTime]
 pub fn Cron::next_n_in_offset(Self, DateTime, Int32, Int32) -> Array[DateTime]
+pub fn Cron::next_n_in_zone(Self, DateTime, Int32, Zone) -> Array[DateTime]
 pub fn Cron::prev_before(Self, DateTime) -> DateTime?
 pub fn Cron::prev_n(Self, DateTime, Int32) -> Array[DateTime]
 pub fn Cron::to_expression(Self) -> String
+
+pub struct CronIter {
+  cron : Cron
+  mut cur : DateTime
+}
+pub fn CronIter::next(Self) -> DateTime?
+pub fn CronIter::take(Self, Int32) -> Array[DateTime]
 
 #derive(Eq, @debug.Debug)
 pub(all) struct DateTime {
@@ -70,6 +91,22 @@ pub fn DateTime::epoch_seconds(Self) -> Int64
 pub fn DateTime::is_valid(Self) -> Bool
 pub fn DateTime::to_string(Self) -> String
 pub fn DateTime::to_string_seconds(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Every {
+  interval_seconds : Int32
+}
+pub fn Every::next_after(Self, DateTime, DateTime) -> DateTime
+
+#derive(@debug.Debug)
+pub(all) struct Zone {
+  name : String
+  std_offset : Int32
+  dst_offset : Int32
+  rule : Int32
+}
+pub fn Zone::offset_at_utc(Self, DateTime) -> Int32
+pub fn Zone::to_local(Self, DateTime) -> DateTime
 
 // Type aliases
 

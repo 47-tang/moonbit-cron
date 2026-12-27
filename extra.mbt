@@ -93,7 +93,7 @@ pub fn parse_duration(text : String) -> Result[Int32, String] {
   if chars.length() == 0 {
     return Err("empty duration")
   }
-  let mut total = 0
+  let mut total : Int64 = 0L
   let mut num = 0
   let mut have_num = false
   let mut seen_unit = false
@@ -116,7 +116,10 @@ pub fn parse_duration(text : String) -> Result[Int32, String] {
         'd' => 86400
         _ => return Err("unknown duration unit in: " + text)
       }
-      total = total + num * mult
+      total = total + num.to_int64() * mult.to_int64()
+      if total > 2147483647L {
+        return Err("duration too large: " + text)
+      }
       num = 0
       have_num = false
       seen_unit = true
@@ -125,10 +128,10 @@ pub fn parse_duration(text : String) -> Result[Int32, String] {
   if have_num || !seen_unit {
     return Err("duration needs a unit (s/m/h/d): " + text)
   }
-  if total <= 0 {
+  if total <= 0L {
     return Err("duration must be positive: " + text)
   }
-  Ok(total)
+  Ok(total.to_int())
 }
 
 ///|
@@ -154,10 +157,12 @@ pub fn Every::next_after(
 ) -> DateTime {
   let elapsed = dt.epoch_seconds() - anchor.epoch_seconds()
   let interval = self.interval_seconds.to_int64()
+  // floor(elapsed / interval) + 1, also for negative elapsed, so the
+  // result is always strictly after `dt`.
   let k = if elapsed < 0L {
-    elapsed / interval
+    -((-elapsed - 1L) / interval)
   } else {
     elapsed / interval + 1L
   }
-  anchor.add_seconds((k * interval).to_int())
+  anchor.add_seconds64(k * interval)
 }
