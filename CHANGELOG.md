@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.4.2 — 2026-12-27
+
+Final audit round: seeded fuzz tests (44,000 random expressions,
+legal and illegal mixed) plus timezone verification against the
+IANA database (100,320 offset samples, 0 mismatches) found and
+fixed:
+
+### Fixed
+- `validate()` crashed with an index-out-of-bounds panic on
+  expressions with 7+ fields; it now returns the parse error.
+- Combined `L` offsets overwrote each other (`L,L-3` silently
+  dropped the month-end day). `Cron.dom_last_offset : Int32` is
+  now `Cron.dom_last_offsets : Array[Int32]` (breaking struct
+  field change) and all offsets apply.
+- `weekday()` returned negative values for year 0 and earlier;
+  it now always returns 0-6 for valid months.
+- Canonical form keeps a full-but-restricted day field as `*/1`
+  only when OR semantics require it, so `0 0 */1 * *` is
+  equivalent to `0 0 * * *`.
+- `describe()` / `describe_zh()` listed all 31 days for a full
+  day-of-month under OR semantics; they now say "every day".
+- Degenerate directly-constructed values (`Every` with a
+  non-positive interval, `Cron` with empty time fields) no
+  longer crash.
+
+### Added
+- `fuzz_wbtest.mbt`: deterministic seeded fuzz suite (parser
+  round-trip, raw-string robustness, next/prev/matches
+  consistency). 69 tests total.
+- `examples/` with three runnable programs: basic scheduling,
+  named time zones across a DST transition, conflict detection.
+
 ## 0.4.1 — 2026-12-27
 
 Exhaustive test audit (64 tests, up from 35) found and fixed:

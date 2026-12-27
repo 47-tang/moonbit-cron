@@ -1,0 +1,5 @@
+import {
+  "47-tang/moonbit-cron",
+}
+
+pkgtype(kind: "executable")

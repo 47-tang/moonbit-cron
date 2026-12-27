@@ -115,14 +115,76 @@ let next_tick = every.next_after(start, start)
 
 ## Install
 
-Once published to mooncakes.io:
+Requires the MoonBit toolchain with moonc >= 1.0.0-rc3.
+
+This module is not yet published to mooncakes.io (publication is
+pending the maintainer's registry login). Until then, clone the
+repository and use it as a local workspace member:
+
+```sh
+git clone https://github.com/47-tang/moonbit-cron
+```
+
+In your project's `moon.work`, list both modules as members:
+
+```
+members = [
+  ".",
+  "../moonbit-cron",
+]
+```
+
+Declare the dependency in your `moon.mod` (the version is resolved
+from the local checkout while it is a workspace member):
+
+```
+import {
+  "47-tang/moonbit-cron@0.4.2",
+}
+```
+
+and import the package in your `moon.pkg`:
+
+```
+import {
+  "47-tang/moonbit-cron",
+}
+```
+
+Once published to mooncakes.io, installation will be:
 
 ```sh
 moon add 47-tang/moonbit-cron
 ```
 
-Until then, clone this repository and depend on it by path, or run
-the demo directly (below).
+## API overview
+
+| Area | Functions |
+| --- | --- |
+| Parse / validate | `parse`, `validate`, `parse_every`, `parse_duration` |
+| Fire times | `Cron::matches`, `next_after`, `next_n`, `prev_before`, `prev_n`, `between`, `count_between`, `iter_from` |
+| Time zones | `zone`, `fixed_zone`, `Zone::offset_at_utc`, `Zone::to_local`, `Cron::matches_in_zone`, `next_after_in_zone`, `next_n_in_zone`, `matches_in_offset`, `next_after_in_offset`, `next_n_in_offset` |
+| Describe | `Cron::describe`, `Cron::describe_zh` |
+| Conflicts | `Cron::first_conflict`, `conflicts_with`, `conflicts_between` |
+| Canonical form | `Cron::to_expression`, `Cron::is_equivalent` |
+| Jitter | `jitter_offset`, `Cron::next_after_jittered` |
+| Date/time | `DateTime::is_valid`, `epoch_seconds`, `add_seconds`, `add_minutes`, `to_string`, `to_string_seconds`, `weekday`, `days_in_month`, `is_leap_year` |
+
+Built-in zones: `UTC`, `Asia/Shanghai`, `Asia/Tokyo`,
+`Asia/Kolkata`, `America/New_York`, `America/Chicago`,
+`America/Denver`, `America/Los_Angeles`, `Europe/London`,
+`Europe/Berlin`, `Europe/Paris`, `Australia/Sydney`.
+
+## Examples
+
+Runnable programs live in `examples/`:
+
+```sh
+moon run examples/basic      # parse, describe, next/previous runs
+moon run examples/timezone   # weekday 09:00 in New York across DST
+moon run examples/conflicts  # collision detection, canonical form
+moon run cmd/main            # full demo
+```
 
 ## Semantics
 
@@ -136,17 +198,25 @@ which timezone the `DateTime` values represent. The `*_in_offset`
 variants take UTC times plus a fixed offset in minutes and handle the
 conversion (including date rollover) for you.
 
-## Run the demo
-
-```sh
-moon run cmd/main
-```
-
 ## Test
 
 ```sh
+moon check
+moon build
 moon test
 ```
+
+69 tests cover parsing, boundaries (leap and century years, DST
+gaps and overlaps), invalid input, consistency properties and a
+deterministic seeded fuzz suite (44,000 random expressions).
+
+## Continuous integration
+
+A GitHub Actions workflow covering check, build, test and the
+demo is prepared in `.github/workflows/ci.yml` on the
+`ci-pending` branch; pushing it to `main` is pending a one-time
+`workflow` scope authorization on the maintainer's GitHub token,
+so no CI badge is shown yet.
 
 ## License
 
