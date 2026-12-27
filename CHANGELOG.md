@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.4.1 — 2026-12-27
+
+Exhaustive test audit (64 tests, up from 35) found and fixed:
+
+### Fixed
+- `next_after_in_zone` returned `None` for a daily schedule whose
+  next wall time fell in the spring-forward DST gap when queried
+  more than ~8 hours ahead; it now jumps past the gap and resumes
+  the next matching day.
+- Fall-back overlap wall times fired twice (both occurrences);
+  they now fire only at the first (DST) occurrence, as documented.
+- `Every::next_after` returned `dt` itself when `dt` was exactly a
+  fire time before the anchor; the result is always strictly after.
+- `parse_duration` overflowed 32-bit arithmetic (`100000d` parsed
+  as ~50 million seconds); oversized durations now error.
+- `add_minutes` / `Every::next_after` overflowed for large spans;
+  both now use 64-bit arithmetic.
+- `first_conflict` overflowed its deadline for windows over
+  ~24,855 days, wrongly reporting no conflict.
+- `next_after` / `prev_before` accepted impossible input dates
+  (e.g. Feb 30) and could return them; they now return `None`.
+- `describe()` omitted the day-of-week condition when both day
+  fields were restricted (general fallback) or when `#` specials
+  were present; `describe_zh()` now notes the OR condition, and
+  full day fields describe as "every day" instead of listing all
+  31 days.
+- Canonical form de-duplicates repeated `#`/`L` specials.
+
 ## 0.4.0 — 2026-12-27
 
 ### Added
