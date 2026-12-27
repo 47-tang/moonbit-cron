@@ -87,9 +87,14 @@ let jittered = cron.next_after_jittered(start, "host-a", 300)
 
 ## Install
 
+Once published to mooncakes.io:
+
 ```sh
 moon add 47-tang/moonbit-cron
 ```
+
+Until then, clone this repository and depend on it by path, or run
+the demo directly (below).
 
 ## Semantics
 
