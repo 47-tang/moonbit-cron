@@ -766,3 +766,126 @@ test "regression: describe specials and invalid dates" {
     { year: 2028, month: 2, day: 29, hour: 0, minute: 0, second: 0 }.is_valid(),
   )
 }
+
+///|
+test "time zones with DST" {
+  let ny = zone("America/New_York").unwrap()
+  // Winter: EST = UTC-5; summer: EDT = UTC-4.
+  assert_eq(
+    ny.offset_at_utc({ year: 2026, month: 1, day: 15, hour: 12, minute: 0, second: 0 }),
+    -300,
+  )
+  assert_eq(
+    ny.offset_at_utc({ year: 2026, month: 7, day: 15, hour: 12, minute: 0, second: 0 }),
+    -240,
+  )
+  // Weekday 09:00 New York = 14:00 UTC in winter, 13:00 UTC in summer.
+  let work = parse("0 9 * * MON-FRI").unwrap()
+  assert_eq(
+    work.next_after_in_zone(
+      { year: 2026, month: 1, day: 15, hour: 0, minute: 0, second: 0 }, ny,
+    ).unwrap().to_string(),
+    "2026-01-15 14:00",
+  )
+  assert_eq(
+    work.next_after_in_zone(
+      { year: 2026, month: 7, day: 15, hour: 0, minute: 0, second: 0 }, ny,
+    ).unwrap().to_string(),
+    "2026-07-15 13:00",
+  )
+  // EU: Berlin switches at 01:00 UTC last Sunday of March 2026-03-29.
+  let berlin = zone("Europe/Berlin").unwrap()
+  assert_eq(
+    berlin.offset_at_utc({ year: 2026, month: 3, day: 29, hour: 0, minute: 59, second: 0 }),
+    60,
+  )
+  assert_eq(
+    berlin.offset_at_utc({ year: 2026, month: 3, day: 29, hour: 1, minute: 0, second: 0 }),
+    120,
+  )
+  // Sydney DST wraps the year: January is DST (+11), July is not (+10).
+  let sydney = zone("Australia/Sydney").unwrap()
+  assert_eq(
+    sydney.offset_at_utc({ year: 2026, month: 1, day: 15, hour: 0, minute: 0, second: 0 }),
+    660,
+  )
+  assert_eq(
+    sydney.offset_at_utc({ year: 2026, month: 7, day: 15, hour: 0, minute: 0, second: 0 }),
+    600,
+  )
+  assert_eq(zone("Asia/Shanghai").unwrap().offset_at_utc(
+    { year: 2026, month: 7, day: 15, hour: 0, minute: 0, second: 0 }), 480)
+  assert_true(zone("Mars/Olympus") is None)
+}
+
+///|
+test "iterator, validate, @every" {
+  let cron = parse("0 9 * * MON-FRI").unwrap()
+  let it = cron.iter_from({ year: 2026, month: 12, day: 24, hour: 12, minute: 0, second: 0 })
+  assert_eq(it.next().unwrap().to_string(), "2026-12-25 09:00")
+  assert_eq(it.take(2).length(), 2)
+  assert_eq(validate("0 9 * * MON-FRI").unwrap(), "0 9 * * 1-5")
+  match validate("0 24 * * *") {
+    Err(e) => assert_eq(e, "field 2 (hour): value out of range 0-23: 24")
+    Ok(_) => assert_true(false)
+  }
+  assert_eq(parse_duration("1h30m").unwrap(), 5400)
+  assert_eq(parse_duration("2d").unwrap(), 172800)
+  assert_true(parse_duration("10") is Err(_))
+  assert_true(parse_duration("0s") is Err(_))
+  let every = parse_every("@every 90m").unwrap()
+  let anchor : DateTime = { year: 2026, month: 12, day: 24, hour: 0, minute: 0, second: 0 }
+  assert_eq(
+    every.next_after(anchor, { year: 2026, month: 12, day: 24, hour: 1, minute: 0, second: 0 }).to_string(),
+    "2026-12-24 01:30",
+  )
+  assert_eq(
+    every.next_after(anchor, { year: 2026, month: 12, day: 24, hour: 1, minute: 30, second: 0 }).to_string(),
+    "2026-12-24 03:00",
+  )
+}
+
+///|
+test "properties: next/prev inverse and matches consistency" {
+  let exprs = [
+    "*/15 9-17 * * MON-FRI", "0 9 L * *", "30 4 1,15 * *",
+    "0 0 29 2 *", "*/20 * * * * *", "0 9 * * MON#1",
+    "0 12 15W * *", "0 0 * * FRIL", "0 9 1 * MON",
+  ]
+  let base : DateTime = {
+    year: 2026, month: 12, day: 24, hour: 12, minute: 34, second: 56,
+  }
+  for expr in exprs {
+    let cron = parse(expr).unwrap()
+    let mut cur = base
+    for _ in 0..<12 {
+      let next = cron.next_after(cur).unwrap()
+      assert_true(cron.matches(next))
+      assert_true(next.epoch_seconds() > cur.epoch_seconds())
+      // prev_before(next) is the fire time at or before cur, and
+      // next_after of that returns next again.
+      let prev = cron.prev_before(next).unwrap()
+      assert_true(prev.epoch_seconds() <= cur.epoch_seconds())
+      assert_eq(cron.next_after(prev).unwrap(), next)
+      // Canonical form round-trips to an equivalent schedule.
+      assert_true(cron.is_equivalent(parse(cron.to_expression()).unwrap()))
+      cur = next
+    }
+  }
+}
+
+///|
+test "properties: between/count/iterator agree" {
+  let cron = parse("*/15 * * * *").unwrap()
+  let start : DateTime = {
+    year: 2026, month: 12, day: 24, hour: 0, minute: 0, second: 0,
+  }
+  let end : DateTime = {
+    year: 2026, month: 12, day: 25, hour: 0, minute: 0, second: 0,
+  }
+  assert_eq(cron.between(start, end, 1000).length(), 96)
+  assert_eq(cron.count_between(start, end, 1000), 96)
+  assert_eq(cron.iter_from(start).take(96)[95], end)
+  assert_eq(cron.next_n(start, 96)[95], end)
+  assert_eq(cron.prev_n(end, 96)[95].to_string(), "2026-12-24 00:00")
+}
