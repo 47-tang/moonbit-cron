@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Benchmarks (`cron_bench_wbtest.mbt`, run with
+  `moon bench --release`) covering high-frequency `next_n`,
+  far-future Feb-29 search across the non-leap century year,
+  the impossible-schedule full-horizon scan, and conflict
+  detection (never-colliding and dense). All measured cases
+  finish in under a millisecond locally; see the README
+  Benchmarks section. Test/documentation only — no library
+  behavior change, so the published v0.4.2 is unaffected.
+
 ## 0.4.2 — 2026-12-27
 
 Final audit round: seeded fuzz tests (44,000 random expressions,

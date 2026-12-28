@@ -187,6 +187,32 @@ moon test
 gaps and overlaps), invalid input, consistency properties and a
 deterministic seeded fuzz suite (44,000 random expressions).
 
+## Benchmarks
+
+```sh
+moon bench --release
+```
+
+`cron_bench_wbtest.mbt` measures the hot and pathological paths as
+a performance-regression check; each case asserts its expected
+result once before timing. Mean times measured locally on
+2026-12-28 (absolute numbers are machine-dependent):
+
+| Case | Mean |
+| --- | --- |
+| Parse a complex expression (`*/15 9-17 1,L,LW,15W JAN-MAR MON-FRI,FRIL`) | 42 µs |
+| `next_n` every second, n=1000 | 251 µs |
+| `next_n` weekday 09:00, n=1000 | 385 µs |
+| `next_after` Feb 29 across the 2096→2104 century gap | 185 µs |
+| `next_after` impossible `0 0 30 2 *` (full ~10-year horizon) | 156 µs |
+| `prev_before` Feb 29 across the 2104→2096 century gap | 165 µs |
+| `first_conflict` never collides (Mon vs Tue, 3650 days) | 827 µs |
+| `conflicts_between` dense every-2-minutes, 1 day (720 hits) | 711 µs |
+
+Even the worst cases — an impossible schedule scanning the whole
+search horizon, and a decade of conflict checks that never
+collide — finish in under a millisecond.
+
 ## Continuous integration
 
 GitHub Actions runs on every push to `main` and on pull
